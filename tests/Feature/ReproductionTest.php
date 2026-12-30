@@ -2,7 +2,7 @@
 
 namespace Tests\Feature;
 
-use App\Jobs\LegacyRefreshProfile;
+use App\Jobs\RefreshProfile;
 use App\Models\Account;
 use App\Models\Profile;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -33,7 +33,7 @@ class ReproductionTest extends TestCase
     // the job under test; once the fix exists, this is the one line that changes
     private function refresh(): void
     {
-        LegacyRefreshProfile::dispatchSync($this->profile->id, $this->account->id);
+        RefreshProfile::dispatchSync($this->profile->id, $this->account->id);
     }
 
     public function test_old_format_still_works(): void

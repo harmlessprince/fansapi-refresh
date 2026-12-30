@@ -23,6 +23,29 @@ class RefreshAttempt extends Model
         ];
     }
 
+    // called when a job begins an attempt; finish() fills in how it went
+    public static function start(Profile $profile, Account $account, string $jobUuid, int $attempt): self
+    {
+        return self::create([
+            'profile_id' => $profile->id,
+            'account_id' => $account->id,
+            'job_uuid' => $jobUuid,
+            'attempt' => $attempt,
+            'started_at' => now(),
+        ]);
+    }
+
+    public function finish(string $outcome, ?int $httpStatus = null, ?string $error = null, ?int $revisionSeen = null): void
+    {
+        $this->update([
+            'outcome' => $outcome,
+            'http_status' => $httpStatus,
+            'error' => $error === null ? null : mb_substr($error, 0, 255),
+            'revision_seen' => $revisionSeen,
+            'finished_at' => now(),
+        ]);
+    }
+
     public function profile(): BelongsTo
     {
         return $this->belongsTo(Profile::class);
