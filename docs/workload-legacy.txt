@@ -1,0 +1,12 @@
+Running the legacy handler: 50 jobs for workload-a (rate limited for 30s), 10 for workload-b.
+
++------------+------+-----------------+--------------+----------------+------------------------+---------------------+
+| account | jobs | claimed success | real success | upstream calls | calls per real success | all claimed done at |
++------------+------+-----------------+--------------+----------------+------------------------+---------------------+
+| workload-a | 50 | 50 | 0 | 50 | n/a | 24.8 s |
+| workload-b | 10 | 10 | 0 | 10 | n/a | 25.4 s |
++------------+------+-----------------+--------------+----------------+------------------------+---------------------+
+Peak age of the oldest job that could run: 22.8 s
+Peak age of the oldest job including delayed ones: 22.8 s
+Profiles with likes = 0 that should not be: 60
+Run took: 25.4 s (handler: legacy)

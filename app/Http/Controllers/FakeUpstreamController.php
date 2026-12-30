@@ -12,10 +12,16 @@ class FakeUpstreamController extends Controller
     {
         $account = $request->header('X-Account');
 
+        // lets the workload count how many upstream calls each account made
+        Cache::increment("fake-upstream:calls:{$account}");
+
         // an account can be told to get 429s until a given time
         $limitedUntil = Cache::get("fake-upstream:limited-until:{$account}");
 
         if ($limitedUntil && now()->timestamp < $limitedUntil) {
+            // a limited upstream can be slow to answer, which ties up the worker that asked
+            usleep(((int) Cache::get("fake-upstream:limited-delay-ms:{$account}", 0)) * 1000);
+
             return response('', 429);   // no Retry-After header, on purpose
         }
 

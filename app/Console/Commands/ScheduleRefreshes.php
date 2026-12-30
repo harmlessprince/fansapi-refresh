@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Jobs\RefreshProfile;
 use App\Models\Profile;
+use App\Upstream\AccountPicker;
 use Illuminate\Console\Command;
 
 class ScheduleRefreshes extends Command
@@ -16,7 +17,7 @@ class ScheduleRefreshes extends Command
 
     protected $description = 'Queue a refresh for every profile that is due';
 
-    public function handle(): int
+    public function handle(AccountPicker $picker): int
     {
         // never-refreshed profiles first, then the one that has waited longest
         $due = Profile::query()
@@ -36,7 +37,7 @@ class ScheduleRefreshes extends Command
 
         foreach ($due as $profile) {
             // ShouldBeUnique on the job skips a profile that already has a refresh waiting or running
-            RefreshProfile::dispatch($profile->id, $profile->accounts->min('id'))->onQueue('refresh');
+            RefreshProfile::dispatch($profile->id, $picker->pick($profile))->onQueue('refresh');
         }
 
         $this->info("Checked {$due->count()} due profiles.");

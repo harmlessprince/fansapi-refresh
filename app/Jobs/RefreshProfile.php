@@ -9,6 +9,8 @@ use App\Profiles\ProfileWriter;
 use App\Upstream\Exceptions\InvalidResponse;
 use App\Upstream\Exceptions\ProfileNotFound;
 use App\Upstream\Exceptions\UpstreamUnavailable;
+use App\Jobs\Middleware\AccountThrottle;
+use App\Upstream\RateLimitState;
 use App\Upstream\ResponseParser;
 use App\Upstream\UpstreamClient;
 use DateTimeInterface;
@@ -61,6 +63,9 @@ class RefreshProfile implements ShouldQueue, ShouldBeUnique
     public function middleware(): array
     {
         return [
+            // First, because it is cheap: a limited account's jobs step aside before taking any lock.
+            new AccountThrottle($this->accountId),
+
             // Two workers can get the same job (for example after a slow attempt). The second one
             // waits 10s and tries again instead of running the same refresh at the same time.
             (new WithoutOverlapping("profile:{$this->profileId}"))->releaseAfter(10)->expireAfter(60),
@@ -84,6 +89,7 @@ class RefreshProfile implements ShouldQueue, ShouldBeUnique
         if ($response->status() === 429) {
             $attempt->finish('rate_limited', 429);
             $writer->saveFailure($profile, 'rate limited');
+            RateLimitState::markLimited($this->accountId);   // pauses the whole account, not just this job
             $this->release($this->jitteredDelay());
             return;
         }

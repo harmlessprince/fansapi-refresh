@@ -1,0 +1,27 @@
+Running the fixed handler: 50 jobs for workload-a (rate limited for 30s), 10 for workload-b.
+
++------------+------+-----------------+--------------+----------------+------------------------+---------------------+
+| account | jobs | claimed success | real success | upstream calls | calls per real success | all claimed done at |
++------------+------+-----------------+--------------+----------------+------------------------+---------------------+
+| workload-a | 50 | 50 | 50 | 53 | 1.06 | 50 s |
+| workload-b | 10 | 10 | 10 | 10 | 1 | 8.7 s |
++------------+------+-----------------+--------------+----------------+------------------------+---------------------+
+Peak age of the oldest job that could run: 48.5 s
+Peak age of the oldest job including delayed ones: 48.5 s
+Profiles with likes = 0 that should not be: 0
+Run took: 50.1 s (handler: fixed)
+
+Attempts by outcome (refresh_attempts):
++------------+--------------+----------+
+| account | outcome | attempts |
++------------+--------------+----------+
+| workload-a | rate_limited | 3 |
+| workload-a | saved | 50 |
+| workload-b | saved | 10 |
++------------+--------------+----------+
+
+Replay of wl-b-001 after its save (same answer, same revision):
+ before: {"likes":121000,"revision":11,"last_success_at":"2026-12-30 09:19:31"}
+ after: {"likes":121000,"revision":11,"last_success_at":"2026-12-30 09:19:31"}
+ latest attempt outcome: stale_ignored
+ row unchanged: yes
