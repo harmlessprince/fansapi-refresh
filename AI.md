@@ -19,7 +19,7 @@
 |---|---|
 | One conditional UPDATE for the save, so late, duplicate and replayed answers change nothing | Kept; tested with out-of-order and replayed answers |
 | Retry rules per kind of failure, a per-account pause and cap, a scheduler with a unique job | Kept, with the fixes in "Wrong suggestions I caught" below |
-| Live headers copied from the browser into `.env`, with a command to make that easy | Kept, after I changed what it promised (items 5 to 7 below) |
+| Live headers copied from the browser into `.env`, with a command to make that easy | Kept, after I changed what it promised (items 3 and 4 below) |
 
 ### Where I called something out or changed direction
 
@@ -32,35 +32,19 @@
    businesses should each have their own record of a profile, and tomorrow someone will ask which business fetched it.
    That produced one shared profile row, an `account_profile` link table, and `account_id` on every attempt. I also
    chose one job per profile, not one per account and profile, which I called too much.
-3. **I corrected the infrastructure.** The AI created its own MySQL container on one homelab server. I said to use the
-   homelab I already had, then pointed it at the machine that runs it, and told it not to start any container or use
-   Redis on my laptop. It removed its container, used the existing MySQL and Redis, and followed my own
-   per-project database script instead of giving the app a root login.
-4. **I changed how the AI should work with me.** I asked for plain Laravel the way I write it, one ticket at a time,
-   with questions so that I understand each part. When I noticed the AI had buried its corrections of my answers
-   inside long messages, I told it so, and it moved them to their own section.
-5. **I said the first email to Sebastian asked the wrong question.** It asked for the endpoint, but the docs are
-   public and that's not a question for a technical person. We reworded it to ask what he expects, and about
-   authentication.
-6. **I would not promise what we hadn't confirmed.** The draft offered to "implement the signing". I asked what that
+3. **I would not promise what we hadn't confirmed.** The draft offered to "implement the signing". I asked what that
    meant and whether we could do it, then asked to confirm the live call works before telling Sebastian we would. I
    ran the `curl` from my own browser (HTTP 200) before the message made any claim. After Sebastian's reply I chose the
    AI's recommendation: keep the `.env` fallback, document it, and do not reproduce the site's request signing.
-7. **I added the expiry warning.** I pointed out that the copied headers could be stale by the time a reviewer runs the
+4. **I added the expiry warning.** I pointed out that the copied headers could be stale by the time a reviewer runs the
    code, and that the request would then fail. That is why `.env.example`, the `live:headers` and `profiles:fetch`
    output, the README and the email all say so.
-8. **I brought the real data.** I opened DevTools and sent the profile endpoint, its response fields and the header
+5. **I brought the real data.** I opened DevTools and sent the profile endpoint, its response fields and the header
    names, and I confirmed from the page itself that 618.9K is the likes number. That showed likes is `favoritedCount`,
    that no revision exists in the live data, and that a plain request gets a 400.
-9. **I checked the brief.** The AI's plan asked for time spent per part. I asked whether the exercise really requires
-   that, and it only asks for the time spent, so the README gives one figure.
-10. **I changed the README.** The AI's first README was heavy on tables. I pointed it at how I document my own projects
-    and asked for that style, so the README now reads as prose and the rule tables moved to `docs/rules.md`.
-11. **I improved the scaling plan.** I suggested claiming due profiles with `FOR UPDATE SKIP LOCKED`, as Postgres does.
-    The AI confirmed MySQL 8 has it too, and corrected the scope: it makes claiming safe for several schedulers at once, but
-    it does not replace the lease, since the jobs wait in Redis and not in a locked row. Both are now in the README.
-12. **Small calls:** I asked for the Docker compose file for reviewers, kept `AGENTS.md`, told the AI to delete the
-    generated `CLAUDE.md` and to leave my notes folder out of the zip, and said the notes folder is already ignored globally.
+6. **I improved the scaling plan.** I suggested claiming due profiles with `FOR UPDATE SKIP LOCKED`, as Postgres does.
+   The AI confirmed MySQL 8 has it too, and corrected the scope: it makes claiming safe for several schedulers at once, but
+   it does not replace the lease, since the jobs wait in Redis and not in a locked row. Both are now in the README.
 
 ## What I checked by running it
 
