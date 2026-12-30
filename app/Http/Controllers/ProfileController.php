@@ -4,17 +4,25 @@ namespace App\Http\Controllers;
 
 use App\Models\Profile;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\View\View;
 
 // A basic, read-only view of what is stored. There is no login: it is for looking, not for changing anything.
 class ProfileController extends Controller
 {
-    // a page listing the stored profiles
-    public function index(): View
+    // a page listing the stored profiles; ?q= searches them by username or name (Laravel Scout)
+    public function index(Request $request): View
     {
+        $search = trim((string) $request->query('q'));
+
+        $profiles = $search === ''
+            ? Profile::orderBy('username')->limit(100)->get()
+            : Profile::search($search)->take(100)->get();
+
         return view('profiles.index', [
-            'profiles' => Profile::orderBy('username')->limit(100)->get(),
+            'profiles' => $profiles,
             'total' => Profile::count(),
+            'search' => $search,
         ]);
     }
 

@@ -15,8 +15,14 @@
 </head>
 <body>
     <h1>Profiles</h1>
+    <form method="get" action="{{ url('/profiles') }}">
+        <input type="search" name="q" value="{{ $search }}" placeholder="Search by username or name">
+        <button type="submit">Search</button>
+        @if ($search !== '') <a href="{{ url('/profiles') }}">Clear</a> @endif
+    </form>
+
     <p class="muted">
-        Read-only. {{ $total }} stored{{ $total > $profiles->count() ? ', showing the first '.$profiles->count() : '' }}.
+        Read-only. {{ $total }} stored{{ $search !== '' ? ', '.$profiles->count().' match "'.$search.'"' : ($total > $profiles->count() ? ', showing the first '.$profiles->count() : '') }}.
         One profile as JSON: <code>/profiles/{username}</code>.
     </p>
 
@@ -39,7 +45,7 @@
                     <td>{{ $profile->next_refresh_at?->toDateTimeString() ?? '-' }}</td>
                 </tr>
             @empty
-                <tr><td colspan="7" class="muted">Nothing stored yet. Run <code>php artisan migrate:fresh --seed</code>.</td></tr>
+                <tr><td colspan="7" class="muted">{{ $search !== '' ? 'No profile matches that search.' : 'Nothing stored yet. Run php artisan migrate:fresh --seed.' }}</td></tr>
             @endforelse
         </tbody>
     </table>

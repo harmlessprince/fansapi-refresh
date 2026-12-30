@@ -74,4 +74,32 @@ class ProfilePageTest extends TestCase
     {
         $this->getJson('/profiles/nobody')->assertNotFound();
     }
+
+    public function test_the_list_can_be_searched_by_username_or_name(): void
+    {
+        Profile::factory()->create(['username' => 'madison420ivy', 'display_name' => 'Madison Ivy']);
+        Profile::factory()->create(['username' => 'someone-else', 'display_name' => 'Casey Jones']);
+
+        $this->get('/profiles?q=madison')->assertOk()->assertSee('madison420ivy')->assertDontSee('someone-else');
+        $this->get('/profiles?q=Casey')->assertOk()->assertSee('someone-else')->assertDontSee('madison420ivy');
+    }
+
+    public function test_a_search_with_no_match_says_so(): void
+    {
+        Profile::factory()->create(['username' => 'madison420ivy']);
+
+        $this->get('/profiles?q=zzzz')->assertOk()->assertSee('No profile matches that search');
+    }
+
+    public function test_an_empty_search_shows_everything(): void
+    {
+        Profile::factory()->create(['username' => 'madison420ivy']);
+
+        $this->get('/profiles?q=')->assertOk()->assertSee('madison420ivy');
+    }
+
+    public function test_what_was_searched_for_is_escaped(): void
+    {
+        $this->get('/profiles?q=<script>alert(1)</script>')->assertOk()->assertDontSee('<script>alert(1)</script>', false);
+    }
 }
