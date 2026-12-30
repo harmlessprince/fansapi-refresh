@@ -19,6 +19,8 @@ class Profile extends Model
             'last_attempt_at' => 'datetime',
             'last_success_at' => 'datetime',
             'next_refresh_at' => 'datetime',
+            'joined_at' => 'datetime',
+            'is_verified' => 'boolean',
         ];
     }
 

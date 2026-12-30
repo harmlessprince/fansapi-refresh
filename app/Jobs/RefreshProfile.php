@@ -78,6 +78,9 @@ class RefreshProfile implements ShouldQueue, ShouldBeUnique
         $account = Account::findOrFail($this->accountId);
         $attempt = RefreshAttempt::start($profile, $account, $this->jobUuid(), $this->attempts());
 
+        // the live source has no revision, so the time the request starts is used (see ResponseParser)
+        $clockRevision = config('services.upstream.driver') === 'live' ? (int) floor(microtime(true) * 1000) : null;
+
         try {
             $response = $client->fetch($profile, $account);
         } catch (ConnectionException $e) {
@@ -114,7 +117,7 @@ class RefreshProfile implements ShouldQueue, ShouldBeUnique
         }
 
         try {
-            $parsed = $parser->parse($response->json());
+            $parsed = $parser->parse($response->json(), $clockRevision);
         } catch (InvalidResponse $e) {
             // it will not fix itself, so no retry; the reason is kept for investigation
             $attempt->finish('invalid', $response->status(), $e->getMessage());

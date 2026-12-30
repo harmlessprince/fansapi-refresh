@@ -138,4 +138,91 @@ class RefreshProfileTest extends TestCase
         $this->assertNotNull($attempt->job_uuid);
         $this->assertNotNull($attempt->finished_at);
     }
+
+    // the live source: onlyfans.com's own format, revision taken from the clock
+
+    private function refreshLive(): void
+    {
+        config(['services.upstream.driver' => 'live']);
+        Http::fake(['onlyfans.com/*' => Http::response($this->fixture('onlyfans_profile'), 200)]);
+
+        RefreshProfile::dispatchSync($this->profile->id, $this->account->id);
+    }
+
+    public function test_a_live_profile_is_saved_with_its_public_fields(): void
+    {
+        $before = (int) floor(microtime(true) * 1000);
+
+        $this->refreshLive();
+
+        $profile = $this->profile->fresh();
+        $this->assertSame(618926, $profile->likes);
+        $this->assertGreaterThanOrEqual($before, $profile->revision);   // the time the request started
+        $this->assertSame('Madison Ivy', $profile->display_name);
+        $this->assertSame(5140520, $profile->onlyfans_id);
+        $this->assertTrue($profile->is_verified);
+        $this->assertSame('2018-11-11', $profile->joined_at->toDateString());
+        $this->assertSame(186, $profile->posts_count);
+        $this->assertSame(933, $profile->media_count);
+        $this->assertSame('saved', $this->lastOutcome());
+    }
+
+    public function test_a_live_profile_above_100000_likes_is_refreshed_every_24_hours(): void
+    {
+        $this->travelTo('2026-12-30 12:00:00');
+
+        $this->refreshLive();
+
+        $this->assertSame('2026-12-31 12:00:00', $this->profile->fresh()->next_refresh_at->toDateTimeString());
+    }
+
+    public function test_a_second_live_fetch_is_newer_than_the_first(): void
+    {
+        $this->refreshLive();
+        $first = $this->profile->fresh()->revision;
+        usleep(5_000);
+
+        $this->refreshLive();
+
+        $this->assertGreaterThan($first, $this->profile->fresh()->revision);
+        $this->assertSame(['saved', 'saved'], RefreshAttempt::orderBy('id')->pluck('outcome')->all());
+    }
+
+    public function test_a_live_answer_older_than_the_stored_one_changes_no_field(): void
+    {
+        $this->profile->update(['revision' => PHP_INT_MAX >> 8, 'display_name' => 'Kept', 'posts_count' => 1]);
+
+        $this->refreshLive();
+
+        $profile = $this->profile->fresh();
+        $this->assertSame('Kept', $profile->display_name);
+        $this->assertSame(1, $profile->posts_count);
+        $this->assertSame(120000, $profile->likes);
+        $this->assertSame('stale_ignored', $this->lastOutcome());
+    }
+
+    public function test_a_fixture_answer_does_not_wipe_the_stored_profile_fields(): void
+    {
+        $this->profile->update(['display_name' => 'Kept', 'posts_count' => 186]);
+
+        $this->refreshWith('new_format');
+
+        $profile = $this->profile->fresh();
+        $this->assertSame(121000, $profile->likes);
+        $this->assertSame('Kept', $profile->display_name);
+        $this->assertSame(186, $profile->posts_count);
+    }
+
+    public function test_a_live_400_is_recorded_and_changes_nothing(): void
+    {
+        config(['services.upstream.driver' => 'live']);
+        Http::fake(['onlyfans.com/*' => Http::response(['error' => ['code' => 0, 'message' => 'Something went wrong.']], 400)]);
+
+        RefreshProfile::dispatchSync($this->profile->id, $this->account->id);
+
+        $profile = $this->profile->fresh();
+        $this->assertSame(120000, $profile->likes);
+        $this->assertSame('upstream 400', $profile->last_error);
+        $this->assertSame('invalid', $this->lastOutcome());
+    }
 }

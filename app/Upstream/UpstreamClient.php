@@ -12,11 +12,26 @@ class UpstreamClient
 {
     public function fetch(Profile $profile, Account $account): Response
     {
+        if (config('services.upstream.driver') === 'live') {
+            return $this->fetchLive($profile);
+        }
+
         return Http::baseUrl(config('services.upstream.url'))
             ->acceptJson()
             ->withHeaders(['X-Account' => $account->name])   // the account whose login this fetch goes through
             ->connectTimeout(3)
             ->timeout(10)
             ->get("/profiles/{$profile->username}");
+    }
+
+    // the real profile on onlyfans.com; the headers it needs come from .env
+    private function fetchLive(Profile $profile): Response
+    {
+        return Http::baseUrl(config('services.upstream.live_url'))
+            ->acceptJson()
+            ->withHeaders(config('services.upstream.live_headers'))
+            ->connectTimeout(3)
+            ->timeout(10)
+            ->get("/users/{$profile->username}");
     }
 }

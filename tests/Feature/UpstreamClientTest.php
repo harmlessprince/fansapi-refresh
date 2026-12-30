@@ -115,4 +115,21 @@ class UpstreamClientTest extends TestCase
         $this->assertFalse($limited->headers->has('Retry-After'));
         $other->assertOk();
     }
+
+    public function test_the_live_driver_calls_onlyfans_with_the_configured_headers_only(): void
+    {
+        config([
+            'services.upstream.driver' => 'live',
+            'services.upstream.live_headers' => ['sign' => 'a-test-value', 'x-bc' => 'another-test-value'],
+        ]);
+        Http::fake(['onlyfans.com/*' => Http::response($this->fixture('onlyfans_profile'), 200)]);
+
+        $response = $this->fetch();
+
+        $this->assertSame(618926, $response->json('favoritedCount'));
+        Http::assertSent(fn (Request $request) => $request->url() === 'https://onlyfans.com/api2/v2/users/madison420ivy'
+            && $request->header('sign') === ['a-test-value']
+            && $request->header('x-bc') === ['another-test-value']
+            && ! $request->hasHeader('X-Account'));   // our own account name is not sent to a third party
+    }
 }

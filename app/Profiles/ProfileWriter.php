@@ -24,6 +24,7 @@ final class ProfileWriter
                 'last_attempt_at' => $now,
                 'last_error' => null,
                 'next_refresh_at' => $this->nextRefreshAt($response->likes),
+                ...$response->details,   // name, counts, ...: written in the same statement, so a stale answer changes none of it
             ]);
 
         if ($updated === 0) {

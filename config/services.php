@@ -35,9 +35,14 @@ return [
         ],
     ],
 
-    // where profiles are fetched from; locally this is our own FakeUpstreamController
+    // where profiles are fetched from: 'fake' is our own FakeUpstreamController (tests and the workload),
+    // 'live' is onlyfans.com itself
     'upstream' => [
+        'driver' => env('UPSTREAM_DRIVER', 'fake'),
         'url' => env('UPSTREAM_URL', 'http://127.0.0.1:8000/fake-upstream'),
+        'live_url' => env('UPSTREAM_LIVE_URL', 'https://onlyfans.com/api2/v2'),
+        // request headers for the live call as JSON, copied from your own browser; never commit them
+        'live_headers' => json_decode((string) env('UPSTREAM_LIVE_HEADERS', '{}'), true) ?: [],
     ],
 
 ];
