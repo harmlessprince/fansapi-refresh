@@ -19,6 +19,8 @@
     </source>
     <php>
         <env name="UPSTREAM_URL" value="http://upstream.test"/>
+        <env name="REDIS_DB" value="7"/>
+        <env name="REDIS_CACHE_DB" value="7"/>
         <env name="APP_ENV" value="testing"/>
         <env name="APP_MAINTENANCE_DRIVER" value="file"/>
         <env name="BCRYPT_ROUNDS" value="4"/>
