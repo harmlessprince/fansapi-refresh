@@ -1,0 +1,176 @@
+php artisan test --testdox   (all tests, against MySQL 8 and Redis; this is the run behind the numbers in the README)
+
+PHPUnit 12.5.52 by Sebastian Bergmann and contributors.
+Runtime: PHP 8.3.32
+Configuration: phpunit.xml
+Time: 00:25.200, Memory: 67.00 MB
+Account Fairness (Tests\Feature\AccountFairness)
+ A 429 pauses the account for 20 to 40 seconds
+ An account that was never limited has no wait
+ The refresh job marks its account limited on a 429
+ A limited accounts job is put back without calling upstream
+ Another account is not held back by a limited one
+ The job runs again once the pause is over
+ An account is capped at five calls per window
+ The default cap is five calls per second
+ The picker prefers an account that is not limited
+ The picker takes the account that is free soonest when all are limited
+ The picker takes the lowest id when nothing is limited
+Curl Headers (Tests\Unit\CurlHeaders)
+ It finds the url and the headers
+ The cookie option becomes a cookie header
+ Accept encoding is left out
+ A cookie given as a header works too
+ Ansi quoted values are unpacked
+ It works on one line without continuations
+ A command without a url is refused
+Data Model (Tests\Feature\DataModel)
+ Seeder creates madison with 120000 likes at revision 10
+ Same username twice is refused
+ Two accounts can track the same profile
+ An account cannot link the same profile twice
+Fetch Profile Command (Tests\Feature\FetchProfileCommand)
+ It fetches and shows the stored profile
+ Stale headers are explained instead of looking like a bug
+ Missing headers are called out
+Live Headers Command (Tests\Feature\LiveHeadersCommand)
+ It writes the headers into the env file so the app can read them back
+ It replaces the old setting and leaves the other lines alone
+ It adds the setting when the file has none
+ It shows header names and never their values
+ It says the headers expire
+ It warns when the request has no sign header
+ A request for another site is refused and nothing is written
+ A value with a single quote is refused instead of breaking the env file
+ An empty paste explains what to copy
+Profile Page (Tests\Feature\ProfilePage)
+ The home page goes to the profile list
+ The list shows what is stored
+ An empty list says what to do
+ The list escapes what it shows
+ One profile comes back as json with its fields and its history
+ An unknown profile is a 404
+ The list can be searched by username or name
+ A search with no match says so
+ An empty search shows everything
+ What was searched for is escaped
+Queue Stats (Tests\Feature\QueueStats)
+ An empty queue has no size and no age
+ It counts ready delayed and reserved jobs
+ It reports the age of the oldest ready job and of the oldest including delayed
+Refresh Logging (Tests\Feature\RefreshLogging)
+ An attempt writes one line that follows account profile job and attempt
+ One profile can be followed from rate limited to saved in the log alone
+ A 429 logs that the account was paused
+ A job that steps aside for a paused account is logged without an attempt
+ The log never holds headers cookies or the upstream body
+ A failure is logged with its reason
+Refresh Profile (Tests\Feature\RefreshProfile)
+ New format is saved with the success time
+ A failed request keeps the data and records the error
+ An invalid answer is handled like a failure
+ An older revision arriving last changes nothing
+ Replaying a job after its write changes nothing
+ An unchanged answer still moves the next refresh forward
+ Creating the same profile twice gives one row
+ Every attempt records the account the job and the status
+ A live profile is saved with its public fields
+ A live profile above 100000 likes is refreshed every 24 hours
+ A second live fetch is newer than the first
+ A live answer older than the stored one changes no field
+ A fixture answer does not wipe the stored profile fields
+ A live 400 is recorded and changes nothing
+Refresh Report (Tests\Feature\RefreshReport)
+ It reports successes and attempts per success for each account
+ Attempts per success is n a when nothing succeeded
+ Attempts before the since time are left out
+ It counts wiped profiles in the stored data check
+ It shows how long the oldest due profile has waited
+ One profile can be followed from failure to recovery
+ An unknown profile is reported
+Refresh Retries (Tests\Feature\RefreshRetries)
+ A 429 is released with a random delay and changes no data
+ The 429 delay grows with each attempt up to a cap
+ Rate limit retries are limited by time not by count
+ A 500 is released for another try
+ A timeout is released for another try
+ After three server errors the job gives up and the profile rests
+ Server errors and timeouts share the same limit of three
+ Not found fails at once without a retry with data set 0
+ Not found fails at once without a retry with data set 1
+ An invalid answer is not retried
+ The job recovers after a 429 and a 500
+ A second worker cannot run the same profile at the same time
+ The lock is free again once the first worker is done
+ The timeouts fit together
+Reproduction (Tests\Feature\Reproduction)
+ Old format still works
+ Reads likes from the new format
+ Keeps the last valid likes when upstream returns 500
+ A 500 does not count as a successful refresh
+ A 500 is recorded as the last error
+ Keeps the last valid likes when upstream returns 429
+ A 429 does not count as a successful refresh
+ Missing likes is invalid and changes nothing
+ An older revision arriving last does not overwrite newer data
+Response Parser (Tests\Unit\ResponseParser)
+ Likes at the top level is valid
+ Likes inside profile is valid
+ An explicit zero is valid
+ The same likes in both places is valid
+ Invalid bodies are refused with the reason with likes·missing·in·profile
+ Invalid bodies are refused with the reason with likes·missing·everywhere
+ Invalid bodies are refused with the reason with likes·null
+ Invalid bodies are refused with the reason with profile·is·not·an·object
+ Invalid bodies are refused with the reason with likes·negative
+ Invalid bodies are refused with the reason with likes·decimal
+ Invalid bodies are refused with the reason with likes·text
+ Invalid bodies are refused with the reason with likes·numeric·text
+ Invalid bodies are refused with the reason with likes·true
+ Invalid bodies are refused with the reason with revision·missing
+ Invalid bodies are refused with the reason with revision·text
+ Invalid bodies are refused with the reason with revision·decimal
+ Invalid bodies are refused with the reason with body·empty
+ Invalid bodies are refused with the reason with body·is·a·plain·number
+ Invalid bodies are refused with the reason with body·is·a·plain·string
+ Invalid bodies are refused with the reason with conflicting·likes
+ The invalid fixture files are refused
+ The onlyfans format reads likes from favorited count
+ The onlyfans format carries the public profile fields
+ Hidden fields that come back null are not a problem
+ The onlyfans format without a clock revision is refused
+ The onlyfans format refuses bad likes
+ The fixture formats carry no profile details
+Scheduling (Tests\Feature\Scheduling)
+ The refresh interval depends on the likes with more·than·100,000·likes
+ The refresh interval depends on the likes with exactly·100,000·likes
+ The refresh interval depends on the likes with just·under·100,000
+ The refresh interval depends on the likes with no·likes
+ A due profile is queued on the refresh queue with its account
+ A profile that was never refreshed is due
+ A profile that is not due yet is not queued
+ A profile is not queued twice while one is pending
+ Queued profiles are leased so the next run does not pick them again
+ Profiles behind the first batch get their turn on the next run
+ A busy account cannot keep another account out of the queue
+ A profile tracked by two accounts is queued once
+ A profile no account tracks is skipped
+ The command runs every minute
+Upstream Client (Tests\Feature\UpstreamClient)
+ Each fixture file comes back with status 200 and its body with old·format
+ Each fixture file comes back with status 200 and its body with new·format
+ Each fixture file comes back with status 200 and its body with zero·likes
+ Each fixture file comes back with status 200 and its body with missing·likes
+ Each fixture file comes back with status 200 and its body with negative·likes
+ Each fixture file comes back with status 200 and its body with text·likes
+ Each fixture file comes back with status 200 and its body with missing·revision
+ Each fixture file comes back with status 200 and its body with older·revision
+ 429 comes back empty without retry after
+ 500 comes back empty
+ 404 comes back with a not found body
+ Client asks the right url for the right account
+ Fake upstream returns the new format by default
+ Fake upstream can be switched to another fixture
+ Fake upstream returns 429 only for the limited account
+ The live driver calls onlyfans with the configured headers only
+OK (154 tests, 452 assertions)
