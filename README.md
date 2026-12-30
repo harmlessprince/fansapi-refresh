@@ -262,14 +262,37 @@ fixtures (`fake`, the default) stay for everything that has to be repeatable.
   `x-bc`, `x-hash`, `x-of-rev`) that the site's own JavaScript computes. A plain request
   gets a 400.
 
-To run it, copy the profile request from your browser's DevTools (open
-`onlyfans.com/madison420ivy` logged out, Network tab, the `api2/v2/users/...` request,
-Copy → Copy as cURL (bash)), then:
+To run it you need the profile request from your own browser, copied as a cURL command. Step by
+step (Chrome; Edge is the same):
 
-```bash
-pbpaste | php artisan live:headers                 # saves them in .env; shows names, never values
-php artisan profiles:fetch madison420ivy --live    # fetch now, no queue, show what was stored
-```
+1. Open a **private window**, so you're logged out, and go to `https://onlyfans.com/madison420ivy`.
+2. Open DevTools: right-click the page and choose **Inspect**, or press `F12` (Windows, Linux) or
+   `Cmd + Option + I` (Mac).
+3. Click the **Network** tab, then the **Fetch/XHR** filter.
+4. Reload the page (`F5`, or `Cmd + R`) so the requests are recorded.
+5. In the list, find the request whose URL ends in `/api2/v2/users/madison420ivy` — the name column
+   shows `madison420ivy`, and the status is `200`. Not the ones that end in `/posts` or anything else.
+6. Right-click that request, then **Copy** → **Copy as cURL (bash)**. Choose "bash", not "cmd" or "PowerShell",
+   because the command reads the bash format.
+7. In the project folder, turn it into the setting:
+
+   ```bash
+   pbpaste | php artisan live:headers                 # Mac: reads the clipboard
+   php artisan live:headers --file=curl.txt           # anywhere: paste the copied text into curl.txt first
+   ```
+
+   It saves the headers in `.env` and prints their names, never their values. `curl.txt` is git-ignored;
+   delete it once you've run the command.
+8. Fetch the profile **right away**, within a minute or two:
+
+   ```bash
+   php artisan profiles:fetch madison420ivy --live    # fetch now, no queue, show what was stored
+   ```
+
+The copied text contains your cookies and the signature, so paste it nowhere except into that command.
+In Firefox the menu is right-click → **Copy Value** → **Copy as cURL**, and in Safari it is **Develop** →
+**Show Web Inspector** → **Network**, then right-click → **Copy as cURL**; I only used Chrome, so those
+menu names may differ a little.
 
 > **These headers expire within minutes.** If the live fetch answers 400 or 403 when you
 > review this, the copied headers have most likely gone stale — copy a fresh request and

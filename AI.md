@@ -7,10 +7,9 @@
   before moving on, because I have to be able to explain every line.
 - **The same model in a chat** earlier, to turn the exercise page into a technical spec and a ticket plan. Those
   documents were AI-assisted too, and some of what is below is mistakes in that spec.
-- **My own browser's DevTools** for everything about onlyfans.com. Early on the AI made two plain requests of its own
-  (the public page and the API, both without headers: a JavaScript shell and a 400). Then its browser tool refused the
-  site, and it made no more. From then on I copied what I saw (the endpoint, the response fields, the header names, a
-  curl result) into the chat.
+- **My own browser's DevTools** for what onlyfans.com returns. I copied what I saw (the endpoint, the response fields,
+  the header names, a curl result) into the chat. The AI's own browser tool is blocked for that site. How to get the
+  cURL request is in the README, under "The live profile".
 
 ## What each suggested, and what I changed
 
