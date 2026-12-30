@@ -57,13 +57,14 @@ php artisan migrate:fresh --seed
 
 `docker compose up -d` brings up MySQL 8.4 on `127.0.0.1:33060` and Redis on
 `127.0.0.1:63790`, and creates the two databases the project uses: `fansapi_refresh` and
-`fansapi_refresh_testing`. The defaults in `.env.example` already match, so there's
-nothing to edit. The seed creates one account and the test profile from the brief,
+`fansapi_refresh_testing`. On the first start MySQL needs a few seconds, so wait until
+`docker compose ps` shows it as healthy before `migrate:fresh`. The defaults in `.env.example`
+already match, so there's nothing to edit. The seed creates one account and the test profile from the brief,
 `madison420ivy`, at 120,000 likes and revision 10.
 
 This compose file is for local development only: the password is public, so both
-services listen on `127.0.0.1`. I couldn't start it on my own machine (MySQL and Redis
-already run elsewhere for me), so it's checked for syntax, not started.
+services listen on `127.0.0.1`. I didn't start it on my own machine (MySQL and Redis
+already run elsewhere for me), so it's checked for syntax, not run.
 
 ### Without Docker
 
@@ -82,6 +83,11 @@ php artisan workload:run --handler=fixed              # the fixed one
 php artisan refresh:report --since="10 minutes ago"   # the numbers
 ```
 
+To look at what's stored, open `http://127.0.0.1:8000/profiles` (the same `php artisan serve` as the
+fake upstream): a basic read-only page with every profile's likes, revision, last success, last error
+and next refresh. One profile as JSON: `/profiles/madison420ivy`. There's no login, because there's
+nothing to change through it.
+
 `workload:run` takes `--a-jobs`, `--b-jobs` and `--a-limited-for`; the defaults are the
 50, 10 and 30 seconds used in [Before and after](#before-and-after). `refresh:report
 --profile=ID` follows one profile from its first failure to recovery.
@@ -92,9 +98,9 @@ php artisan refresh:report --since="10 minutes ago"   # the numbers
 php artisan test
 ```
 
-144 tests, 414 assertions. They run against real MySQL and Redis, not mocks, using the
+150 tests, 440 assertions. They run against real MySQL and Redis, not mocks, using the
 `fansapi_refresh_testing` database and Redis database 7, so they never touch the data from
-the workload. If you use your own MySQL, the user in `.env` must be allowed on that
+the workload. Each test gets its own Redis key prefix, so you can run the suite twice in a row. If you use your own MySQL, the user in `.env` must be allowed on that
 database, or put your own settings in `.env.testing`.
 
 ---
@@ -141,7 +147,16 @@ that changes `likes`, `revision` and `last_success_at`. The rules for both are i
 only for the reproduction. It reads `likes` from the top level, defaults a missing value
 to `0`, and marks every response a success. `tests/Feature/ReproductionTest.php` states
 what the right result is, and **8 of its 9 tests fail** against the legacy job
-([`docs/before.txt`](docs/before.txt)), in a commit of their own before any fix.
+([`docs/before.txt`](docs/before.txt)), in a commit of their own before any fix (`1f237f3`, "Reproduce
+upstream format bug"; the zip has no git history, so the commits are listed in
+[`docs/history.txt`](docs/history.txt)).
+
+To watch it happen yourself, run the same tests against the broken job:
+
+```bash
+REPRODUCE_WITH=legacy php artisan test --filter=Reproduction     # 8 of 9 fail
+php artisan test --filter=Reproduction                           # against the fixed job: all pass
+```
 
 - **New format, revision 11** — it stored `0` instead of 121,000, and called it a success.
 - **429 with no `Retry-After`, or a 500 with an empty body** — it stored `0`, moved
@@ -313,7 +328,9 @@ signer could be added by binding another provider, without touching the client.
 
 `workload:run`: account A has 50 profiles and gets slow 429s (a second each) for the first
 30 seconds; account B has 10 profiles and always gets valid answers. One job per profile,
-3 Horizon workers, MySQL and Redis on a home server. The raw output is in
+3 Horizon workers, MySQL and Redis on a home server. I made A's 429s slow on purpose
+(`--a-delay-ms`, default 1000): with instant 429s nothing would ever hold a worker, and there
+would be no contention to fix. The raw output is in
 [`docs/workload-legacy.txt`](docs/workload-legacy.txt) and
 [`docs/workload-fixed.txt`](docs/workload-fixed.txt).
 
@@ -420,10 +437,12 @@ retention; then partition the queues by account group so one group can't starve 
 
 ## What I Deliberately Did Not Build, and Why
 
-- **Generating the signed headers for the live call myself.** That means reproducing a
-  third party's request signing, which is anti-automation, breaks with every site build,
-  and isn't mine to work around. The `.env` fallback is documented, and the header source
-  is behind an interface so a signer could be added.
+- **Generating the signed headers for the live call myself.** The signing values change with
+  every site build, so code I wrote today would probably stop working soon after I submit,
+  and the only way to check it is against the live site itself. I'd rather hand over a
+  documented fallback that works whenever it's fed fresh headers than code that quietly
+  breaks. The header source is behind an interface, so a signer can be added, and I'm happy
+  to build one if you want it.
 - **Tuning the pause to the real limit.** It's a fixed 20 to 40 seconds. A real upstream
   would tell us more, and I'd read it from there.
 - **Protecting an account's first burst.** With N workers, up to N calls hit the limit
@@ -434,8 +453,9 @@ retention; then partition the queues by account group so one group can't starve 
 - **A rule for who may add a profile.** Two accounts that track the same username share
   one row; nothing yet decides who is allowed to add one.
 - **A look at the Horizon dashboard.** I worked from the CLI, Redis keys and the report.
-- **Auth, or any UI.** The brief says a basic UI is enough, and there's no endpoint to
-  protect.
+- **Auth, and anything beyond a basic read-only page.** The brief says the UI can be very
+  basic and a dashboard isn't required, so `/profiles` is a plain table and a JSON view.
+  There's no login because there's nothing to change through it.
 
 ## What I Would Do With Two More Weeks
 

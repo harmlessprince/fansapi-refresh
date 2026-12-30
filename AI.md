@@ -48,11 +48,12 @@
 
 ## What I checked by running it
 
-- `php artisan test`: 144 tests, 414 assertions, run against a real MySQL 8 and Redis (not mocks), several times in a row.
+- `php artisan test`: 150 tests, 440 assertions, run against a real MySQL 8 and Redis (not mocks), several times in a row,
+  including two runs back to back.
 - **Tests that must be able to fail.** For the important ones I broke the code on purpose and watched the right test
   fail: removing the overlap lock, allowing a 4th server error, removing the scheduler lease, removing `ShouldBeUnique`.
 - The reproduction first: 8 of 9 tests fail against the legacy job, output saved in `docs/before.txt` and committed
-  before any fix.
+  before any fix. They can be re-run any time with `REPRODUCE_WITH=legacy php artisan test --filter=Reproduction`.
 - The workload on both handlers on a real Horizon with 3 workers (`docs/workload-*.txt`), the replay after a save, and
   one profile followed from `rate_limited` to `saved` in the log and in the database.
 - A `curl` of the live profile using the browser's own headers (I ran it): HTTP 200, and the likes value moved
@@ -81,10 +82,17 @@
    UPDATE, so the lease stayed in place), found only because I removed `ShouldBeUnique` and it still passed; one cap
    test depended on how fast Redis answered, and failed on a slower link (fixed with a configurable window).
 9. **`balance => false` in Horizon ran one worker, not three.** Found by looking at `horizon:supervisors`.
-10. **A generated project file told the agent to install an extra package** (Laravel Boost) before doing anything
-    else. It was not part of my request; the agent skipped it and I deleted the file.
+10. **Two generated project files told the agent to install an extra package** (Laravel Boost, through installer
+    scripts) before doing anything else. It was not part of my request; the agent skipped it. I deleted `CLAUDE.md`
+    and replaced `AGENTS.md` with a short note about this project, so an AI tool opened on the zip is not sent to
+    run installers.
 11. **The first idea for the live call** was a plain HTTP request; it returns 400. I put the real finding in the README
     instead of hiding it.
+12. **A test isolation bug.** Account ids restart at 1 on every test run, and the 429 tests leave an account paused in
+    Redis for 20 to 40 seconds, so running two test files back to back made a different test fail. Found while
+    reviewing the submission, not by the first full run. Fixed by giving every test its own Redis key prefix.
+13. **No way to see the failure from the zip.** The reproduction tests ran only against the fixed job, so the 8
+    failures existed only as saved text. They now take `REPRODUCE_WITH=legacy` to run against the broken job.
 
 ## Not verified
 
