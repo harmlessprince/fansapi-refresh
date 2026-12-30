@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\LegacyRefreshProfile;
 use App\Jobs\RefreshProfile;
 use App\Models\Account;
 use App\Models\Profile;
@@ -9,7 +10,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
-// These tests say what the right result is. They fail against the legacy job.
+// These tests say what the right result is. They fail against the legacy job (see refresh() below).
 class ReproductionTest extends TestCase
 {
     use RefreshDatabase;
@@ -30,10 +31,13 @@ class ReproductionTest extends TestCase
         ]);
     }
 
-    // the job under test; once the fix exists, this is the one line that changes
+    // The job under test is the fixed one. To watch the bug happen, run the same tests against the broken job:
+    //   REPRODUCE_WITH=legacy php artisan test --filter=Reproduction     (8 of the 9 fail)
     private function refresh(): void
     {
-        RefreshProfile::dispatchSync($this->profile->id, $this->account->id);
+        $job = env('REPRODUCE_WITH') === 'legacy' ? LegacyRefreshProfile::class : RefreshProfile::class;
+
+        $job::dispatchSync($this->profile->id, $this->account->id);
     }
 
     public function test_old_format_still_works(): void
