@@ -193,10 +193,17 @@ php artisan profiles:fetch madison420ivy --live       # fetch now, no queue, and
 > **These headers expire within minutes.** If the live fetch answers 400 or 403 when you review this, the copied
 > headers have most likely gone stale: copy a fresh request and run `live:headers` again. The command says so too.
 
-**Verified:** the parser and the client against a fixture captured from the real response (`onlyfans_profile.json`);
-the live call with the browser's own headers replayed by `curl` (HTTP 200, the full profile); the header-handling
-command.
-**Not verified:** the live call from PHP end to end, and how long the headers stay valid.
+**Verified:**
+- **The live call from PHP, end to end.** After `live:headers`, `profiles:fetch madison420ivy --live` returned HTTP 200 and
+  saved the profile (Madison Ivy, 618,999 likes, 186 posts / 723 photos / 210 videos, next refresh 24 hours ahead). A
+  second fetch 24 seconds later saved again with a higher revision (`docs/live-fetch.txt`). Likes was 618,926, then
+  618,939, then 618,999 across my checks, so the value really moves.
+- The parser and the client against a fixture captured from the real response (`onlyfans_profile.json`), the
+  header-handling command, and a `curl` with the browser's own headers (HTTP 200).
+- Before the headers were saved, the same command answered 400 and left the stored profile unchanged.
+
+**Not verified:** how long the copied headers stay valid. They worked within about three minutes of copying, and a
+second time 24 seconds later. After that I do not know.
 **Not built, on purpose:** generating the signed headers myself. That means reproducing a third party's request
 signing (anti-automation), which breaks with every site build and which I would not ship without the site owner's
 say-so. The header source is a `HeaderProvider` interface (`.env` by default), so a signer can be added without

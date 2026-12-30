@@ -32,6 +32,8 @@
   one profile followed from `rate_limited` to `saved` in the log and in the database.
 - A `curl` of the live profile using the browser's own headers (I ran it): HTTP 200, and the likes value moved
   between two fetches.
+- **The live fetch from PHP, end to end** (I ran it, `docs/live-fetch.txt`): after `live:headers`, `profiles:fetch --live`
+  answered 200 and saved the profile twice, with a rising revision.
 
 ## Wrong suggestions I caught
 
@@ -61,9 +63,9 @@
 
 ## Not verified
 
-- **The live fetch from PHP, end to end.** The parser and client are tested against a captured fixture, and `curl` with
-  the browser's headers worked, but I have not run `profiles:fetch --live` against onlyfans.com, and I do not know how
-  long the copied headers stay valid. They are time-bound: if the call answers 400 or 403 for you, copy fresh ones.
+- **How long the copied live headers stay valid.** They are time-bound. `profiles:fetch --live` worked within about
+  three minutes of copying them, and again 24 seconds later; I do not know the limit. If the call answers 400 or 403
+  for you, copy fresh ones.
 - **A real worker crash.** The replay after a save only shows that re-running the same answer changes nothing. It does
   not show what happens if a process is killed mid-query or Redis fails.
 - **Anything at scale.** 60 jobs on one machine say nothing about 50 million a day; the scaling section is reasoning, with
