@@ -31,3 +31,4 @@ ef1d32c  Wed 30 Dec 14:11  Let the reproduction tests run against the legacy job
 3dbfbae  Wed 30 Dec 14:14  Add a basic read-only profile page
 4943287  Wed 30 Dec 14:14  Give every test its own Redis key prefix
 5be3437  Wed 30 Dec 14:15  Tighten the README, replace AGENTS.md and update AI.md
+b5706b7  Wed 30 Dec 14:23  Note that the Horizon dashboard works
