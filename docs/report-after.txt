@@ -1,0 +1,35 @@
+Refresh report: attempts started since 2026-12-30 10:45:46
+
+Successful refreshes and attempts per success
++------------+----------------------+----------+----------------------+
+| account | successful refreshes | attempts | attempts per success |
++------------+----------------------+----------+----------------------+
+| workload-a | 50 | 53 | 1.06 |
+| workload-b | 10 | 11 | 1.10 |
++------------+----------------------+----------+----------------------+
+Attempts by outcome
++------------+---------------+----------+
+| account | outcome | attempts |
++------------+---------------+----------+
+| workload-a | rate_limited | 3 |
+| workload-a | saved | 50 |
+| workload-b | saved | 10 |
+| workload-b | stale_ignored | 1 |
++------------+---------------+----------+
+
+Oldest waiting
++-------------------------------------------------------+----------+
+| what | age |
++-------------------------------------------------------+----------+
+| oldest profile that is due and not yet refreshed | none due |
+| oldest job in the queue (counted from its first push) | 0 s |
++-------------------------------------------------------+----------+
+
+Stored data
++-----------------------------------------------------+-------+-----------------------------------+
+| check | count | expected |
++-----------------------------------------------------+-------+-----------------------------------+
+| profiles with likes = 0 and a revision (wiped?) | 0 | 0, unless upstream really said 0 |
+| profiles whose last attempt failed (last_error set) | 0 | low, and falling after a recovery |
+| profiles in total | 61 | |
++-----------------------------------------------------+-------+-----------------------------------+

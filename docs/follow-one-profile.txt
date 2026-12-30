@@ -1,0 +1,11 @@
+Attempts for wl-a-001 (profile 182)
++---------------------+----------+---------+------------+--------------+------+---------------+-------+
+| started | job | attempt | account | outcome | http | revision seen | error |
++---------------------+----------+---------+------------+--------------+------+---------------+-------+
+| 2026-12-30 10:54:44 | 366c9f27 | 1 | workload-a | rate_limited | 429 | - | - |
+| 2026-12-30 10:55:26 | 366c9f27 | 4 | workload-a | saved | 200 | 11 | - |
++---------------------+----------+---------+------------+--------------+------+---------------+-------+
+2026-12-30T10:54:45 refresh.attempt {"account_id": 2, "profile_id": 182, "username": "wl-a-001", "job_uuid": "366c9f27-e7c5-4959-a864-a609e89b640d", "attempt": 1, "outcome": "rate_limited", "http_status": 429, "revision_seen": null, "error": null, "duration_ms": 1112}
+2026-12-30T10:54:45 refresh.account_paused {"account_id": 2, "profile_id": 182, "job_uuid": "366c9f27-e7c5-4959-a864-a609e89b640d", "paused_for_s": 28}
+2026-12-30T10:54:50 refresh.stepped_aside {"account_id": 2, "profile_id": 182, "job_uuid": "366c9f27-e7c5-4959-a864-a609e89b640d", "released_for_s": 33, "account_paused_for_s": 28}
+2026-12-30T10:55:26 refresh.attempt {"account_id": 2, "profile_id": 182, "username": "wl-a-001", "job_uuid": "366c9f27-e7c5-4959-a864-a609e89b640d", "attempt": 4, "outcome": "saved", "http_status": 200, "revision_seen": 11, "error": null, "duration_ms": 108}
