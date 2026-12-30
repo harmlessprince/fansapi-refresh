@@ -1,15 +1,15 @@
 PHPUnit 12.5.52 by Sebastian Bergmann and contributors.
 Runtime: PHP 8.3.32
-Configuration: /Users/harmlessprince/webprojects/laravel/fansapi-refresh/phpunit.xml
+Configuration: phpunit.xml
 Time: 00:04.192, Memory: 52.50 MB
 Reproduction (Tests\Feature\Reproduction)
  Old format still works
  ✘ Reads likes from the new format
  Failed asserting that 0 is identical to 121000.
- /Users/harmlessprince/webprojects/laravel/fansapi-refresh/tests/Feature/ReproductionTest.php:54
+ tests/Feature/ReproductionTest.php:54
  ✘ Keeps the last valid likes when upstream returns 500
  Failed asserting that 0 is identical to 120000.
- /Users/harmlessprince/webprojects/laravel/fansapi-refresh/tests/Feature/ReproductionTest.php:63
+ tests/Feature/ReproductionTest.php:63
  ✘ A 500 does not count as a successful refresh
  Failed asserting that two strings are identical.
  ┊ ---·Expected
@@ -17,13 +17,13 @@ Reproduction (Tests\Feature\Reproduction)
  ┊ @@ @@
  ┊ -'2026-12-29·10:00:00'
  ┊ +'2026-12-30·08:14:02'
- /Users/harmlessprince/webprojects/laravel/fansapi-refresh/tests/Feature/ReproductionTest.php:72
+ tests/Feature/ReproductionTest.php:72
  ✘ A 500 is recorded as the last error
  Failed asserting that null is not null.
- /Users/harmlessprince/webprojects/laravel/fansapi-refresh/tests/Feature/ReproductionTest.php:81
+ tests/Feature/ReproductionTest.php:81
  ✘ Keeps the last valid likes when upstream returns 429
  Failed asserting that 0 is identical to 120000.
- /Users/harmlessprince/webprojects/laravel/fansapi-refresh/tests/Feature/ReproductionTest.php:90
+ tests/Feature/ReproductionTest.php:90
  ✘ A 429 does not count as a successful refresh
  Failed asserting that two strings are identical.
  ┊ ---·Expected
@@ -31,12 +31,12 @@ Reproduction (Tests\Feature\Reproduction)
  ┊ @@ @@
  ┊ -'2026-12-29·10:00:00'
  ┊ +'2026-12-30·08:14:03'
- /Users/harmlessprince/webprojects/laravel/fansapi-refresh/tests/Feature/ReproductionTest.php:99
+ tests/Feature/ReproductionTest.php:99
  ✘ Missing likes is invalid and changes nothing
  Failed asserting that 0 is identical to 120000.
- /Users/harmlessprince/webprojects/laravel/fansapi-refresh/tests/Feature/ReproductionTest.php:108
+ tests/Feature/ReproductionTest.php:108
  ✘ An older revision arriving last does not overwrite newer data
  Failed asserting that 120000 is identical to 121000.
- /Users/harmlessprince/webprojects/laravel/fansapi-refresh/tests/Feature/ReproductionTest.php:119
+ tests/Feature/ReproductionTest.php:119
 FAILURES!
 Tests: 9, Assertions: 9, Failures: 8.
