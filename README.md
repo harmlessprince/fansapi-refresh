@@ -1,287 +1,429 @@
-# FansAPI profile refresh
+# FansAPI Profile Refresh — Keeping Creator Profiles Fresh Without Trusting a Finished Job
 
-A small Laravel 13 service that keeps creator profiles up to date through queued jobs (Redis + Horizon). It saves a
-new likes count only when the answer is valid and newer than what is stored, and it keeps one busy account from
-holding up the others.
+A queue of jobs refreshes creator profiles from an upstream, and a profile only changes when
+the answer is valid and newer than what's stored.
 
-The exercise: reproduce a production failure (the upstream changed its JSON, and started answering 429 and 500),
-fix it, and show before and after numbers. Everything below points to a test, a log or a number I measured.
-`AI.md` lists the AI tools used, what was checked and what was not.
+This shows three things: a production bug reproduced first and fixed second, with the
+failing tests committed before the fix; a queue that keeps moving when one account gets
+rate limited, with before and after numbers from the same workload; and a live fetch of a
+real profile from onlyfans.com, with an honest account of what that call needs and what I
+actually verified.
 
-- **144 tests, 414 assertions** (`php artisan test`).
-- **Fixtures** drive the repeatable cases (429, 500, out-of-order revision). The **live profile** from onlyfans.com is
-  a second source, described in [section 6](#6-the-live-profile-what-is-verified-and-what-is-not).
+The upstream is faked on purpose for the cases that have to be repeatable — the new JSON
+format, a 429, a 500, an older revision arriving late. A real upstream can't be asked to
+fail on demand. The live call is real, but it needs time-bound headers copied from a
+browser, and I deliberately did not build code that reproduces the site's request signing.
+Both are explained below. [`AI.md`](AI.md) lists the AI tools I used, what I checked, and
+what I haven't verified.
 
-## 1. Setup
+## Table of Contents
 
-Needs PHP 8.3+ (with the `redis` and `pcntl` extensions), Composer, and **MySQL 8 and Redis**. `docker-compose.yml`
-starts both, with the two databases the project needs (`fansapi_refresh` and `fansapi_refresh_testing`). It is for
-local development only (the password is public, and both services listen on 127.0.0.1). *I could not run the compose
-file on my own machine, where MySQL and Redis already run elsewhere, so it is checked for syntax only, not started.*
-If you use your own MySQL and Redis, create those two databases and edit the `DB_*` and `REDIS_*` lines in `.env`.
+- [Setup](#setup)
+- [Running tests](#running-tests)
+- [How it works](#how-it-works)
+  - [The data model](#the-data-model)
+  - [The refresh flow](#the-refresh-flow)
+  - [The failure I reproduced](#the-failure-i-reproduced)
+  - [A finished job isn't a refreshed profile](#a-finished-job-isnt-a-refreshed-profile)
+  - [Retries and timeouts](#retries-and-timeouts)
+  - [One busy account](#one-busy-account)
+  - [Scheduling](#scheduling)
+  - [Logs and the report](#logs-and-the-report)
+  - [The live profile](#the-live-profile)
+- [Before and after](#before-and-after)
+- [Production plan](#production-plan)
+- [Scaling to 50 million jobs a day](#scaling-to-50-million-jobs-a-day)
+- [What I Deliberately Did Not Build, and Why](#what-i-deliberately-did-not-build-and-why)
+- [What I Would Do With Two More Weeks](#what-i-would-do-with-two-more-weeks)
+- [Time spent](#time-spent)
+
+---
+
+## Setup
+
+### Dependencies
+
+- PHP 8.3+ with the `redis` and `pcntl` extensions, and Composer
+- MySQL 8 and Redis — [Docker](https://docs.docker.com/desktop/) is the easy way to get both
+
+### Docker (recommended)
 
 ```bash
-docker compose up -d                   # MySQL on 127.0.0.1:33060, Redis on 127.0.0.1:63790 (skip if you use your own)
+docker compose up -d
 composer install
-cp .env.example .env && php artisan key:generate     # the defaults in .env.example match docker-compose.yml
-php artisan migrate:fresh --seed       # accounts, profiles, link table, attempts; seeds Madison at 120,000 / revision 10
-php artisan test                       # uses fansapi_refresh_testing and Redis database 7
+cp .env.example .env && php artisan key:generate
+php artisan migrate:fresh --seed
 ```
 
-Run the workload (three terminals):
+`docker compose up -d` brings up MySQL 8.4 on `127.0.0.1:33060` and Redis on
+`127.0.0.1:63790`, and creates the two databases the project uses: `fansapi_refresh` and
+`fansapi_refresh_testing`. The defaults in `.env.example` already match, so there's
+nothing to edit. The seed creates one account and the test profile from the brief,
+`madison420ivy`, at 120,000 likes and revision 10.
+
+This compose file is for local development only: the password is public, so both
+services listen on `127.0.0.1`. I couldn't start it on my own machine (MySQL and Redis
+already run elsewhere for me), so it's checked for syntax, not started.
+
+### Without Docker
+
+Point the `DB_*` and `REDIS_*` lines in `.env` at your own MySQL 8 and Redis, and create
+the two databases above. Everything else is the same.
+
+### Try it
+
+The workload needs three terminals:
 
 ```bash
 php artisan horizon                                   # 3 workers on the "refresh" queue
-PHP_CLI_SERVER_WORKERS=8 php artisan serve            # the fake upstream, at 127.0.0.1:8000/fake-upstream
-php artisan workload:run --a-jobs=50 --b-jobs=10 --a-limited-for=30 --handler=legacy
-php artisan workload:run --a-jobs=50 --b-jobs=10 --a-limited-for=30 --handler=fixed
-php artisan refresh:report --since="10 minutes ago"   # the numbers; add --profile=ID to follow one profile
+PHP_CLI_SERVER_WORKERS=8 php artisan serve            # the fake upstream, 127.0.0.1:8000
+php artisan workload:run --handler=legacy             # the broken handler
+php artisan workload:run --handler=fixed              # the fixed one
+php artisan refresh:report --since="10 minutes ago"   # the numbers
 ```
 
-The tests use the database named in `phpunit.xml` (`fansapi_refresh_testing`) and Redis database 7. With your own MySQL,
-the user in `.env` must be allowed on that database, or put your own settings in `.env.testing`.
+`workload:run` takes `--a-jobs`, `--b-jobs` and `--a-limited-for`; the defaults are the
+50, 10 and 30 seconds used in [Before and after](#before-and-after). `refresh:report
+--profile=ID` follows one profile from its first failure to recovery.
 
-## 2. The failure
+## Running tests
 
-`app/Jobs/LegacyRefreshProfile.php` is the broken handler, kept only for the reproduction. It reads `likes` from the
-top level, defaults a missing value to `0`, and marks every response a success.
-`tests/Feature/ReproductionTest.php` states the correct result; **8 of its 9 tests fail** against the legacy job
-(`docs/before.txt`, committed on its own as "Reproduce upstream format bug").
-
-| Upstream answer | What the legacy job did | Correct result |
-|---|---|---|
-| old format, revision 10 | 120,000, success | 120,000, success (the one passing test) |
-| new format, revision 11 | **0**, success | 121,000, success |
-| 429, no Retry-After | **0**, success | keep 120,000, retry later |
-| 500, empty body | **0**, success, error cleared | keep 120,000, record the error, retry |
-| likes missing | **0** | invalid, nothing changes |
-| revision 10 arriving after 11 | **overwrote 121,000 with 120,000** | keep 121,000 |
-
-On the queue side the same handler gives no isolation: account A's slow 429s hold every worker, and account B waits
-behind them (section 4).
-
-A completed job is not proof of a refresh. That is why every attempt has its own row (`refresh_attempts`) with an
-outcome, and why "success" is only ever set by the save.
-
-## 3. The fix
-
-**Parser** (`app/Upstream/ResponseParser.php`) is the only class that reads the raw JSON. It returns a valid result or
-throws `InvalidResponse` with a reason. `tests/Unit/ResponseParserTest.php` covers every row:
-
-| Input | Result |
-|---|---|
-| `likes` at the top level or in `profile.likes`, a whole number >= 0, and an integer `revision` | valid |
-| `likes: 0` sent explicitly | valid |
-| likes missing (or `null`) | `likes missing` |
-| negative, decimal, `true`, or text, including `"120000"` | `likes not a non-negative integer` |
-| revision missing or not an integer | `revision missing` |
-| empty or not JSON | `body not JSON` |
-| `likes` and `profile.likes` both present and different | `conflicting likes` (we do not guess which is right) |
-
-**Safe save** (`app/Profiles/ProfileWriter.php`) is one conditional UPDATE, so late, duplicate and replayed answers
-change nothing:
-
-```sql
-UPDATE profiles SET likes = ?, revision = ?, last_success_at = ?, last_attempt_at = ?, last_error = NULL,
-       next_refresh_at = ?, ...
-WHERE id = ? AND (revision IS NULL OR revision < ?)
+```bash
+php artisan test
 ```
 
-A failure only sets `last_attempt_at` and `last_error`; it never touches `likes`, `revision` or `last_success_at`.
-Last attempt, last success and the error are three separate things. A repeated or older answer still moves
-`next_refresh_at` forward, otherwise an unchanged profile would be picked again every minute.
+144 tests, 414 assertions. They run against real MySQL and Redis, not mocks, using the
+`fansapi_refresh_testing` database and Redis database 7, so they never touch the data from
+the workload. If you use your own MySQL, the user in `.env` must be allowed on that
+database, or put your own settings in `.env.testing`.
 
-**Retries** (`app/Jobs/RefreshProfile.php`, tests in `RefreshRetriesTest.php`):
+---
 
-| Upstream result | Action |
-|---|---|
-| 200, newer revision | save, `saved` |
-| 200, same or older revision | `stale_ignored`, no retry |
-| 200, invalid body | record the reason, `invalid`, no retry, the profile rests for an hour |
-| 429, no Retry-After | `rate_limited`, put back after a random, growing delay (5, 10, 20, 40 ... capped at 300 s), pause the account |
-| 500 or timeout | put back with the same backoff; after 3, `fail(UpstreamUnavailable)` and the profile rests 15 minutes |
-| 404 or 410 | `not_found`, fail at once, the profile rests 24 hours |
+## How it works
 
-Rate-limit retries are limited by **time** (`retryUntil`, 15 minutes), not by count, because releases for a pause count
-as attempts. The limit of 3 for 500s and timeouts is counted from `refresh_attempts` by job id, for the same reason.
+### The data model
 
-**Account pause and cap** (`RateLimitState`, `AccountThrottle`, tests in `AccountFairnessTest.php`): a 429 pauses the
-whole account in Redis for a random 20 to 40 s. The account's other jobs are put back **without calling upstream**, so
-workers stay free. Each account is also capped at 5 upstream calls per second (`block(0)`: Laravel's default would
-wait up to 3 s for a slot and hold the worker).
+Four tables. `accounts` are the logins a fetch goes through, and each one owns a rate
+limit. `profiles` holds one shared row per creator, with `username` unique, so everyone
+sees the same likes. `account_profile` records which accounts track which profile.
+`refresh_attempts` holds one row per try: which account, which job, the outcome, the HTTP
+status, the revision seen.
 
-**Accounts and profiles.** A profile is one shared row per username (`username` is unique), so everyone sees the same
-likes. An *account* is the login a fetch goes through and owns the rate limit. `account_profile` records which
-accounts track which profiles, and `refresh_attempts.account_id` records which account fetched. A refresh uses a linked
-account that is not limited, or the one free soonest. One job per profile serves all its accounts.
+I first had `account_id` on the profile with a unique key on account plus username. That
+lets two accounts hold two copies of the same creator, and the copies can drift — one at
+120,000, one at 121,000. One shared row can't drift, and the link table still answers "which
+business tracks this profile" and "which one actually fetched it, and when." The brief
+never defines "account"; this is my reading of it.
 
-**Scheduler** (`profiles:schedule-refreshes`, every minute, `SchedulingTest.php`): queues up to 500 due profiles.
-More than 100,000 likes refresh every 24 hours, everyone else (exactly 100,000 too) every 72. `ShouldBeUnique` stops a
-second copy while one is waiting or running. A queued profile is also leased 20 minutes ahead, so the next run reaches
-the profiles behind it and one account's backlog cannot keep another account out of the queue.
+On the profile, three things are kept apart on purpose: `last_attempt_at` (we tried),
+`last_success_at` (a valid answer was saved) and `last_error` (why the last try failed).
+`likes` is `NULL` when we've never had a valid number, which is not the same as `0`.
 
-## 4. Before and after
+### The refresh flow
 
-`workload:run`: account A has 50 profiles and gets slow 429s (1 s each) for the first 30 s; account B has 10 profiles
-and always gets valid answers. One job per profile, 3 Horizon workers, MySQL and Redis on a home server.
-Output is in `docs/workload-legacy.txt` and `docs/workload-fixed.txt`.
+```
+profiles:schedule-refreshes   (every minute: picks due profiles, leases them, queues one job each)
+  → AccountThrottle           (account paused after a 429? put the job back, no upstream call)
+  → WithoutOverlapping        (another worker on this profile? wait 10 seconds)
+      → UpstreamClient        (fetches from the fake upstream or from onlyfans.com)
+          → ResponseParser    (a valid result, or InvalidResponse with a reason)
+              → ProfileWriter (one conditional UPDATE, only if the revision is newer)
+                  → a refresh_attempts row, and one log line
+```
+
+The parser is the only class that reads the raw JSON, and the writer is the only class
+that changes `likes`, `revision` and `last_success_at`. The rules for both are in
+[`docs/rules.md`](docs/rules.md).
+
+### The failure I reproduced
+
+[`LegacyRefreshProfile`](app/Jobs/LegacyRefreshProfile.php) is the broken handler, kept
+only for the reproduction. It reads `likes` from the top level, defaults a missing value
+to `0`, and marks every response a success. `tests/Feature/ReproductionTest.php` states
+what the right result is, and **8 of its 9 tests fail** against the legacy job
+([`docs/before.txt`](docs/before.txt)), in a commit of their own before any fix.
+
+- **New format, revision 11** — it stored `0` instead of 121,000, and called it a success.
+- **429 with no `Retry-After`, or a 500 with an empty body** — it stored `0`, moved
+  `last_success_at` to now, and cleared the error.
+- **Likes missing** — `0`, where the right answer is "invalid, change nothing."
+- **Revision 10 arriving after revision 11** — it overwrote 121,000 with 120,000.
+- **Old format, revision 10** — the one test that passes, because that's the one case the
+  handler was written for.
+
+On the queue side, the same handler has no isolation: one account's slow 429s hold every
+worker, and the other account waits behind them.
+
+### A finished job isn't a refreshed profile
+
+"Success" is only ever set by the save. A job that ends without an exception proves
+nothing, so every attempt writes a `refresh_attempts` row with its outcome — `saved`,
+`stale_ignored`, `invalid`, `rate_limited`, `server_error`, `timeout`, `not_found` — and
+the profile's `last_success_at` only moves when the writer actually saved something.
+
+The save is a single conditional `UPDATE ... WHERE id = ? AND (revision IS NULL OR
+revision < ?)`. If it changes no row, the answer was late or a repeat, and nothing is
+overwritten. Checking the revision in PHP first and updating after would leave a gap for
+another worker to slip into, and the older answer would win. A failure only sets
+`last_attempt_at` and `last_error`; it never touches `likes`, `revision` or
+`last_success_at`.
+
+An older or repeated answer still moves `next_refresh_at` forward. Otherwise a profile
+that hasn't changed upstream would be picked up again every minute for ever.
+
+### Retries and timeouts
+
+Each kind of failure gets its own rule ([`docs/rules.md`](docs/rules.md) has the full
+table):
+
+- **429** — put the job back after a random, growing delay, and pause the whole account.
+  Retries are limited by time (15 minutes), not by count, because every release counts as
+  an attempt and a long pause would use the count up without a single real try.
+- **500 or a timeout** — retried with the same backoff, three times at most, then the job
+  fails and the profile rests for 15 minutes so the scheduler doesn't hammer a server
+  that's already down.
+- **404 or 410** — fails at once; retrying won't help.
+- **An invalid body** — recorded with the reason, not retried, because it won't fix itself.
+
+The timeouts are nested: HTTP **10 s** < job **30 s** < worker (Horizon) **60 s** <
+`retry_after` **90 s**, and a test asserts 30, 60 and 90. The job timeout makes the worker
+kill an attempt that runs too long. `retry_after` is how long Redis waits before it assumes
+a job was lost and hands it to another worker — if it were shorter than a job's run time,
+a second worker would take a job that's still running.
+
+Two workers can still end up with the same job, after a crash or a slow attempt. Two
+things cover that: `WithoutOverlapping` per profile, so the second worker waits, and the
+revision check in the save, so a doubled write changes nothing. `ShouldBeUnique` is a
+different protection: it stops a second *copy* of the job being queued at all.
+
+### One busy account
+
+When an account gets a 429, `RateLimitState` marks it paused in Redis for a random 20 to
+40 seconds. Every other job for that account is put back **without calling upstream**, so
+the workers stay free for other accounts. On top of that, each account is capped at 5
+upstream calls per second.
+
+One detail that matters here: `Redis::throttle()` waits up to three seconds for a free
+slot by default, which would hold the very worker we're trying to free. The middleware
+uses `block(0)`, so it gives up immediately and puts the job back.
+
+A profile can have several accounts, so a refresh goes through one that isn't limited, or
+the one that will be free soonest. It's one job per profile either way; the data is
+shared.
+
+### Scheduling
+
+`profiles:schedule-refreshes` runs every minute and queues up to 500 due profiles. More
+than 100,000 likes refresh every 24 hours; everyone else, exactly 100,000 included,
+every 72. `ShouldBeUnique` stops a second copy while one is waiting or running.
+
+The scheduler also leases each profile it queues, pushing `next_refresh_at` 20 minutes
+ahead. Without that, the same 500 oldest profiles come back every minute while their jobs
+are still pending, and the profiles behind them never get a turn — so one account's
+backlog could keep another account's profiles out of the queue entirely.
+
+### Logs and the report
+
+Every attempt writes one JSON line on its own `refresh` channel
+(`storage/logs/refresh-*.log`): account, profile, username, job, attempt, outcome, HTTP
+status, revision seen, a short reason, and the duration. Two more lines make a pause
+visible: `refresh.account_paused` and `refresh.stepped_aside`. A test checks that headers,
+cookies and upstream bodies never reach the file.
+
+`attempt` is the queue's counter, so every release counts, including a step aside. A
+profile that waited out a pause shows attempt 4 for its first real call. The number of
+upstream calls per account is in the report instead.
+
+`php artisan refresh:report` prints the three things the brief asks for: successful
+refreshes and attempts per success per account, the oldest waiting job, and a check of the
+stored data (wiped profiles, profiles whose last attempt failed). The report compares
+times with the application's clock, not MySQL's `NOW()`, because the database server can
+sit in a different timezone from the one Laravel wrote the timestamps in.
+
+[`docs/follow-one-profile.txt`](docs/follow-one-profile.txt) follows `wl-a-001` from
+`rate_limited` to `saved`, once from the database and once from the log alone.
+
+### The live profile
+
+`UPSTREAM_DRIVER=live` fetches `onlyfans.com/api2/v2/users/{username}` directly. The
+fixtures (`fake`, the default) stay for everything that has to be repeatable.
+
+- **Likes is `favoritedCount`.** The page shows 618.9K and the field was 618,926, then
+  618,939, then 618,999 across my checks, so it really moves.
+- **There's no revision in the live data.** The time the request started, in milliseconds,
+  stands in for it. A later request always gets a higher number, so an older answer
+  arriving late is still ignored. It isn't a real upstream version, and likes can change
+  with no version change at all.
+- **The public profile fields** — id, name, verified, join date, location, website, avatar,
+  header, and the post, photo, video and media counts — are written in the same conditional
+  UPDATE as likes, so a stale answer changes none of them. I left out the long "about"
+  text. At about 618,900 likes this profile refreshes every 24 hours.
+- **The call needs time-bound signed headers** (`app-token`, cookies, `sign`, `time`,
+  `x-bc`, `x-hash`, `x-of-rev`) that the site's own JavaScript computes. A plain request
+  gets a 400.
+
+To run it, copy the profile request from your browser's DevTools (open
+`onlyfans.com/madison420ivy` logged out, Network tab, the `api2/v2/users/...` request,
+Copy → Copy as cURL (bash)), then:
+
+```bash
+pbpaste | php artisan live:headers                 # saves them in .env; shows names, never values
+php artisan profiles:fetch madison420ivy --live    # fetch now, no queue, show what was stored
+```
+
+> **These headers expire within minutes.** If the live fetch answers 400 or 403 when you
+> review this, the copied headers have most likely gone stale — copy a fresh request and
+> run `live:headers` again. The command says so itself.
+
+I ran this from PHP, end to end: HTTP 200, the profile saved, and a second fetch 24
+seconds later saved again with a higher revision ([`docs/live-fetch.txt`](docs/live-fetch.txt)).
+Before the headers were set, the same command answered 400 and left the stored profile
+untouched. What I don't know is how long the headers stay valid: they worked within about
+three minutes of copying, and a second time 24 seconds later.
+
+The header source sits behind a `HeaderProvider` interface (`.env` by default), so a
+signer could be added by binding another provider, without touching the client.
+
+---
+
+## Before and after
+
+`workload:run`: account A has 50 profiles and gets slow 429s (a second each) for the first
+30 seconds; account B has 10 profiles and always gets valid answers. One job per profile,
+3 Horizon workers, MySQL and Redis on a home server. The raw output is in
+[`docs/workload-legacy.txt`](docs/workload-legacy.txt) and
+[`docs/workload-fixed.txt`](docs/workload-fixed.txt).
 
 | Measure | Legacy | Fixed |
 |---|---|---|
 | Real successes, A / B | 0 / 0 | **50 / 10** |
-| Successes the system claimed (`last_success_at` set), A / B | 50 / 10 | 50 / 10 |
+| Successes the system claimed, A / B | 50 / 10 | 50 / 10 |
 | Upstream calls, A / B | 50 / 10 | 53 / 10 |
 | Calls per real success, A / B | n/a | 1.06 / 1 |
 | Account B's 10 profiles all done at | 21.8 s | **7.5 s** |
-| Account A's profiles done at | 21.2 s (with wrong data) | 55.5 s (after the limit ended) |
-| Profiles with likes = 0 that should not be | **60** | **0** |
+| Account A's profiles done at | 21.2 s, with wrong data | 55.5 s, after the limit ended |
+| Profiles with likes = 0 that shouldn't be | **60** | **0** |
 
-- **Account B finishes while A is still limited, and A recovers when the limit clears** (all 50 saved).
-- A made 53 calls, not 50, because the first 3 jobs started on 3 workers at once, before any of them knew the account
-  was limited. The other 47 stepped aside without calling upstream.
-- **Read the "oldest job" age with care.** It is the time since a job was first pushed. It was 19.8 s for legacy and
-  51 to 54 s for fixed, because A's jobs deliberately wait out the 30 s limit while legacy "finishes" them at once with
-  wrong data. B's finish time, the real successes and the wiped profiles are the numbers that show the fix.
-- **Replay after the write** (end of `docs/workload-fixed.txt`): the same answer for `wl-b-001` after its save leaves
-  the row unchanged and the attempt is `stale_ignored`. This simulates a worker that saved and died before
-  acknowledging. It does **not** prove behaviour if the process is killed in the middle of a query, or if Redis fails.
-- **Follow one profile** (`docs/follow-one-profile.txt`): `wl-a-001` goes from `rate_limited`, through the account being
-  paused and the job stepping aside, to `saved`, shown once from the database and once from the log alone.
-- `attempt` counts every release, including steps aside, so that profile's first real call after the pause shows
-  attempt 4. Upstream calls per account are in the report.
+- **B finishes while A is still limited, and A recovers when the limit clears** — all 50
+  of its profiles saved.
+- **A made 53 calls, not 50.** The first three jobs started on the three workers at once,
+  before any of them knew the account was limited. The other 47 stepped aside without
+  calling upstream.
+- **The "oldest job" age needs care.** It's the time since a job was first pushed: 19.8 s
+  for legacy and 51 to 54 s for fixed. That looks worse, but A's jobs are deliberately
+  waiting out the 30-second limit, while legacy "finishes" them at once with wrong data.
+  B's finish time, the real successes and the wiped profiles are the numbers that show the
+  fix.
+- **The replay after the write** (the end of `docs/workload-fixed.txt`): the same answer
+  for `wl-b-001` after its save leaves the row unchanged and the attempt is
+  `stale_ignored`. That simulates a worker that saved and died before acknowledging. It
+  doesn't prove anything about a process killed in the middle of a query, or about Redis
+  itself failing.
+- Every job pays network latency to the remote MySQL and Redis, so absolute times will be
+  different on your machine. The comparison shouldn't be.
 
-Logs are one JSON line per attempt on the `refresh` channel (`storage/logs/refresh-*.log`): account, profile, job,
-attempt, outcome, HTTP status, revision seen, a short reason and the duration. A test checks that headers, cookies and
-upstream bodies never reach the file. `php artisan refresh:report` prints successful refreshes and attempts per
-success per account, the oldest waiting job, and a check of the stored data (`docs/report-after.txt`).
+---
 
-## 5. Timeouts
-
-HTTP **10 s** < job **30 s** < worker (Horizon) **60 s** < `retry_after` **90 s**. `RefreshRetriesTest` asserts 30, 60
-and 90.
-
-- The HTTP timeout is well under the job timeout, so a slow upstream fails the attempt cleanly.
-- The job timeout makes the worker kill an attempt that runs too long. The worker timeout is at least that.
-- `retry_after` is how long Redis waits before it assumes a job was lost and gives it to another worker. If it were
-  shorter than a job's run time, a second worker would take a job that is still running.
-- Two workers can still get the same job after a crash or a slow attempt. Two protections cover that:
-  `WithoutOverlapping` per profile (the second worker waits 10 s) and the revision check in the save (a doubled write
-  changes nothing). `ShouldBeUnique` is a different protection: it stops a second *copy* being queued.
-
-## 6. The live profile: what is verified and what is not
-
-`UPSTREAM_DRIVER=live` fetches `onlyfans.com/api2/v2/users/{username}` directly, as the exercise asks. The fixtures
-(`UPSTREAM_DRIVER=fake`, the default) are what make 429, 500 and out-of-order revisions repeatable.
-
-- **Likes** is `favoritedCount` (618.9K on the page; it moved from 618,926 to 618,939 within minutes).
-- **There is no revision in the live data.** The time the request started, in milliseconds, stands in for it. A later
-  request always gets a higher number, so an older answer arriving late is still ignored. It is not a real upstream
-  version, and likes can change without any version change.
-- **Public profile fields stored** in the same conditional UPDATE as likes: id, name, verified, join date, location,
-  website, avatar, header, and the post, photo, video and media counts (not the long "about" text). Hidden fields come
-  back `null`, which is fine. At about 618,900 likes this profile refreshes every 24 hours.
-- **The live call needs time-bound signed headers** (`app-token`, cookies, `sign`, `time`, `x-bc`, `x-hash`,
-  `x-of-rev`) that the site's JavaScript computes. A plain request gets a 400.
-
-```bash
-# in your browser: open onlyfans.com/madison420ivy logged out, DevTools > Network > the api2/v2/users/... request >
-# Copy > Copy as cURL (bash). Then:
-pbpaste | php artisan live:headers                    # writes UPSTREAM_LIVE_HEADERS into .env (shows names, never values)
-php artisan profiles:fetch madison420ivy --live       # fetch now, no queue, and print what was stored
-```
-
-> **These headers expire within minutes.** If the live fetch answers 400 or 403 when you review this, the copied
-> headers have most likely gone stale: copy a fresh request and run `live:headers` again. The command says so too.
-
-**Verified:**
-- **The live call from PHP, end to end.** After `live:headers`, `profiles:fetch madison420ivy --live` returned HTTP 200 and
-  saved the profile (Madison Ivy, 618,999 likes, 186 posts / 723 photos / 210 videos, next refresh 24 hours ahead). A
-  second fetch 24 seconds later saved again with a higher revision (`docs/live-fetch.txt`). Likes was 618,926, then
-  618,939, then 618,999 across my checks, so the value really moves.
-- The parser and the client against a fixture captured from the real response (`onlyfans_profile.json`), the
-  header-handling command, and a `curl` with the browser's own headers (HTTP 200).
-- Before the headers were saved, the same command answered 400 and left the stored profile unchanged.
-
-**Not verified:** how long the copied headers stay valid. They worked within about three minutes of copying, and a
-second time 24 seconds later. After that I do not know.
-**Not built, on purpose:** generating the signed headers myself. That means reproducing a third party's request
-signing (anti-automation), which breaks with every site build and which I would not ship without the site owner's
-say-so. The header source is a `HeaderProvider` interface (`.env` by default), so a signer can be added without
-touching the client.
-
-## 7. Remaining limits, and time spent
-
-- The live call is not unattended: it needs fresh headers (section 6).
-- The first burst of an account's jobs is not protected: with N workers, up to N calls hit the limit before the pause
-  is known (53 calls for 50 jobs).
-- The pause is a fixed 20 to 40 s, not tuned to the real limit.
-- The scheduler queues at most 500 profiles per minute (section 9).
-- The replay shows safe re-execution only, not a real crash or a Redis failure.
-- The Horizon dashboard was not inspected visually; I used the CLI, Redis keys and the report.
-- Tests need MySQL and Redis. The workload ran on a remote MySQL and Redis, so each job pays network latency; absolute
-  times will differ locally, the comparison should not.
-- Two accounts that track the same username share one profile row; there is no rule yet for who may add a profile.
-- Laravel Scout (database driver) is installed because the brief lists it, but no model is searchable: search was not
-  required, so I did not build any.
-- An "account" is my reading of the brief: the login a fetch goes through. The brief does not define it.
-
-**Time spent:** TODO(Taofeeq): fill in the real hours per part (setup, reproduction, fix, queue and workload, live
-profile, logs and report, write-up).
-
-## 8. Production plan
+## Production plan
 
 **First 15 minutes**
-- Check Horizon: wait times per queue, failed jobs, and whether workers are busy or idle.
-- Count profiles with `likes = 0` that had a value (`php artisan refresh:report`, "wiped profiles"); that tells you
-  whether data is being damaged now.
-- Pause refreshes for the affected accounts (stop the scheduler entry or pause the queue) so bad answers stop being
-  written.
+
+- Look at Horizon: wait times per queue, failed jobs, whether the workers are busy or
+  idle.
+- Count profiles with `likes = 0` that had a value (`refresh:report`, "wiped profiles").
+  That says whether data is being damaged right now.
+- Pause refreshes for the affected accounts so bad answers stop being written.
 - Confirm the format change from a **raw** upstream response, not from our parsed data.
 
 **Rollout**
-- Deploy the parser behind a config flag; enable it for one account first.
-- Watch `saved` against `invalid` and `rate_limited` in `refresh_attempts` and the `refresh` log; enable it for all
-  accounts only if they look healthy.
 
-**Roll back when** invalid or failed attempts rise above the rate from before the change, or `likes = 0` appears on
-profiles that had a value.
+- Deploy the parser behind a config flag and turn it on for one account first.
+- Watch `saved` against `invalid` and `rate_limited` in `refresh_attempts` and the log,
+  and only enable it for everyone if they look healthy.
 
-**Verify recovery**
-- Horizon wait times are back to normal and the oldest due profile is no longer growing.
-- Attempts per success are close to 1 for each account.
-- No wiped profiles, and a sample of profiles matches what upstream returns now.
+**Roll back** when invalid or failed attempts rise above the rate from before the change,
+or when `likes = 0` shows up on profiles that had a value.
 
-## 9. Scaling to 50 million jobs a day
+**Verify recovery:** Horizon wait times are back to normal and the oldest due profile has
+stopped growing; attempts per success are close to 1 for each account; no wiped profiles;
+and a sample of profiles matches what upstream returns now.
 
-50,000,000 / 86,400 s is about **579 jobs a second on average**. That says nothing about peak load or required
-capacity; a local run (60 jobs) is not proof this handles it.
+## Scaling to 50 million jobs a day
 
-**What I would measure next**
-- **Peak arrivals:** jobs per minute at the busiest minute, and the biggest burst per account.
-- **Job duration:** p50 and p95 of an attempt. By Little's law, concurrent jobs = arrival rate x duration (579/s at
-  0.5 s is about 290 at once), which sizes the workers.
-- **Retry amplification:** attempts per success, per account (1.06 for A in the workload).
-- **Redis:** memory and operations per second. Horizon keeps every completed job's payload for an hour, so the default
-  would hold about 2 million entries (579 x 3,600).
-- **Database:** writes per second. Each job writes an attempt row (insert, then update) and the profile row: about
-  1,700 writes a second at 579 jobs a second, plus the scheduler's lease update.
-- **Upstream limits and the largest accounts:** at 5 calls per second per account, 579 a second needs at least 116
-  accounts working in parallel, and the share of the biggest accounts shows whether a few of them cap the total.
+50,000,000 / 86,400 s is about **579 jobs a second on average**. That says nothing about
+peak load or the capacity needed, and a local run of 60 jobs is not proof this handles it.
 
-**Likely bottleneck, and why.** Two limits show up before anything else:
-1. **The scheduler.** It queues at most 500 profiles a minute, which is about 8 a second against 579 needed. At 50
-   million profiles on a 24-hour cycle about 35,000 become due every minute. This is arithmetic, not a measurement,
-   and it is the first thing to fix.
-2. **The per-attempt writes on one database.** The attempt row and the profile UPDATE are the heaviest recurring work
-   per job.
+**What I'd measure next**
 
-**Evidence to collect:** the scheduler's due backlog per minute and the oldest due profile's age; MySQL row-lock waits
-and slow queries on `refresh_attempts` and `profiles` (and the replication lag if there are replicas); Horizon wait
-times per queue; Redis `INFO` (memory, ops per second).
+- **Peak arrivals:** jobs per minute at the busiest minute, and the biggest burst per
+  account.
+- **Job duration** (p50 and p95) and **concurrency.** By Little's law, concurrent jobs =
+  arrival rate × duration, so 579 a second at 0.5 s is about 290 jobs at once. That sizes
+  the workers.
+- **Retry amplification:** attempts per success, per account (1.06 for account A in the
+  workload).
+- **Redis:** memory and operations per second. Horizon keeps completed jobs for an hour,
+  which at this rate is about two million entries.
+- **The database:** each job is an attempt insert, an attempt update and a profile update,
+  so about 1,700 writes a second.
+- **Upstream limits and the biggest accounts:** at 5 calls a second per account, 579 a
+  second needs at least 116 accounts working in parallel.
 
-**First changes**
-1. Let the scheduler fill the queue in chunks until the backlog is gone, and use an index-friendly ordering.
-2. Write one attempt row at the end instead of an insert plus an update, or sample the attempt rows for successful
-   refreshes, and move the hot counters to Redis.
-3. Shorten Horizon's job retention.
-4. Then partition the queues by account group, so one group cannot starve another, and add workers per group.
+**The likely bottleneck.** Two limits show up before anything else.
+
+1. **The scheduler.** It queues at most 500 profiles a minute, about 8 a second, against
+   the 579 needed. On a 24-hour cycle roughly 35,000 profiles come due every minute. This
+   is arithmetic, not a measurement, and it's the first thing to fix.
+2. **The per-attempt writes on one database.** The attempt row and the profile UPDATE are
+   the heaviest recurring work per job.
+
+**The evidence I'd collect:** the scheduler's due backlog per minute and the age of the
+oldest due profile; MySQL row-lock waits and slow queries on `refresh_attempts` and
+`profiles`; Horizon wait times per queue; Redis `INFO` for memory and operations.
+
+**The first changes:** let the scheduler fill the queue in chunks until the backlog is gone;
+write one attempt row at the end instead of an insert and an update, or sample the rows
+for successful refreshes, and move the hot counters to Redis; shorten Horizon's job
+retention; then partition the queues by account group so one group can't starve another.
+
+---
+
+## What I Deliberately Did Not Build, and Why
+
+- **Generating the signed headers for the live call myself.** That means reproducing a
+  third party's request signing, which is anti-automation, breaks with every site build,
+  and isn't mine to work around. The `.env` fallback is documented, and the header source
+  is behind an interface so a signer could be added.
+- **Tuning the pause to the real limit.** It's a fixed 20 to 40 seconds. A real upstream
+  would tell us more, and I'd read it from there.
+- **Protecting an account's first burst.** With N workers, up to N calls hit the limit
+  before the pause is known — that's the 53 calls for 50 jobs. Closing that needs the
+  pause to be shared before a call goes out, which isn't free.
+- **Search.** Laravel Scout (database driver) is installed because the brief lists it, but
+  no model is searchable, since search wasn't required.
+- **A rule for who may add a profile.** Two accounts that track the same username share
+  one row; nothing yet decides who is allowed to add one.
+- **A look at the Horizon dashboard.** I worked from the CLI, Redis keys and the report.
+- **Auth, or any UI.** The brief says a basic UI is enough, and there's no endpoint to
+  protect.
+
+## What I Would Do With Two More Weeks
+
+1. Fix the scheduler's 500-a-minute ceiling first, then measure the database writes under
+   a real load test instead of reasoning about them.
+2. Run the replay against a real crash: kill a worker mid-query and kill Redis, and see
+   what's left, instead of only re-running a finished job.
+3. Read the rate limit from the upstream's own answers, and share the pause across workers
+   before a call goes out, so a burst doesn't waste its first calls.
+4. Add a header provider that produces the live headers itself, if the site's owner is
+   happy with it, and find out how long copied headers really last.
+5. Write the attempt row once, at the end, and sample the successful ones, so the database
+   isn't the first thing to give.
+6. Add a rule for who may add a profile, and for two accounts claiming the same one.
+7. Look at the Horizon dashboard and set alerts on wait time and on the number of profiles
+   whose last attempt failed.
+
+## Time spent
+
+About 5 to 6 hours in total, including setup, the reproduction, the fix, the queue and the
+workload, the live profile, and this write-up.
