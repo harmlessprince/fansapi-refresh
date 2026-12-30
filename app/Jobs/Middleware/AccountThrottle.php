@@ -9,7 +9,8 @@ use Illuminate\Support\Facades\Redis;
 // Keeps one account from using all the workers.
 class AccountThrottle
 {
-    public function __construct(private int $accountId) {}
+    // the defaults are the real rule: 5 upstream calls per second for one account
+    public function __construct(private int $accountId, private int $allow = 5, private int $everySeconds = 1) {}
 
     public function handle(object $job, Closure $next): void
     {
@@ -20,10 +21,10 @@ class AccountThrottle
             return;
         }
 
-        // 2. Steady cap: at most 5 upstream calls per second for this account. block(0) matters: by default
+        // 2. Steady cap on upstream calls for this account. block(0) matters: by default
         //    Laravel waits up to 3 seconds for a free slot, which would hold the worker we want to free.
         Redis::throttle("account:{$this->accountId}")
-            ->allow(5)->every(1)->block(0)
+            ->allow($this->allow)->every($this->everySeconds)->block(0)
             ->then(fn () => $next($job), fn () => $job->release(random_int(1, 3)));
     }
 }

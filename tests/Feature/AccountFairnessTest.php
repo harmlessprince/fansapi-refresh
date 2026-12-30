@@ -45,12 +45,12 @@ class AccountFairnessTest extends TestCase
     }
 
     // runs the job's middleware the way a worker does; returns true if the job itself ran
-    private function runThroughMiddleware(RefreshProfile $job, ?Account $only = null): bool
+    private function runThroughMiddleware(RefreshProfile $job, ?AccountThrottle $throttle = null): bool
     {
         $ran = false;
 
         (new Pipeline(app()))->send($job)
-            ->through([new AccountThrottle($job->accountId)])
+            ->through([$throttle ?? new AccountThrottle($job->accountId)])
             ->then(function () use (&$ran) {
                 $ran = true;
             });
@@ -122,14 +122,17 @@ class AccountFairnessTest extends TestCase
         $this->assertTrue($this->runThroughMiddleware($this->jobFor($account)));
     }
 
-    public function test_an_account_is_capped_at_five_calls_per_second(): void
+    public function test_an_account_is_capped_at_five_calls_per_window(): void
     {
         $account = $this->account();
         $profile = Profile::factory()->create();
-        // build the jobs first, so the seven calls below happen within the same second
         $jobs = array_map(fn () => $this->jobFor($account, $profile), range(1, 7));
 
-        $results = array_map(fn ($job) => $this->runThroughMiddleware($job), $jobs);
+        // the real cap is 5 per second; a 60 second window here keeps the test from depending on how fast Redis answers
+        $results = array_map(
+            fn ($job) => $this->runThroughMiddleware($job, new AccountThrottle($account->id, 5, 60)),
+            $jobs,
+        );
 
         $this->assertSame([true, true, true, true, true, false, false], $results);
         foreach (array_slice($jobs, 5) as $job) {
@@ -137,6 +140,15 @@ class AccountFairnessTest extends TestCase
             $this->assertGreaterThanOrEqual(1, $job->job->releaseDelay);
             $this->assertLessThanOrEqual(3, $job->job->releaseDelay);
         }
+    }
+
+    public function test_the_default_cap_is_five_calls_per_second(): void
+    {
+        $throttle = new \ReflectionClass(AccountThrottle::class);
+        $constructor = $throttle->getConstructor()->getParameters();
+
+        $this->assertSame(5, $constructor[1]->getDefaultValue());
+        $this->assertSame(1, $constructor[2]->getDefaultValue());
     }
 
     public function test_the_picker_prefers_an_account_that_is_not_limited(): void
