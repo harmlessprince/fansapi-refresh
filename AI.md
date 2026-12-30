@@ -56,6 +56,7 @@
   before any fix. They can be re-run any time with `REPRODUCE_WITH=legacy php artisan test --filter=Reproduction`.
 - The workload on both handlers on a real Horizon with 3 workers (`docs/workload-*.txt`), the replay after a save, and
   one profile followed from `rate_limited` to `saved` in the log and in the database.
+- The Horizon dashboard at `/horizon` (I opened it in my browser, and it works).
 - A `curl` of the live profile using the browser's own headers (I ran it): HTTP 200, and the likes value moved
   between two fetches.
 - **The live fetch from PHP, end to end** (I ran it, `docs/live-fetch.txt`): after `live:headers`, `profiles:fetch --live`
@@ -104,7 +105,6 @@
   not show what happens if a process is killed mid-query or Redis fails.
 - **Anything at scale.** 60 jobs on one machine say nothing about 50 million a day; the scaling section is reasoning, with
   one piece of arithmetic (the scheduler's 500 a minute) and no measurement.
-- **The Horizon dashboard** was not opened in a browser.
 - **Whether `favoritedCount` is what the site means by likes** beyond one comparison with the number on the page
   (618.9K), and what the other count fields mean exactly.
 - **`docker-compose.yml`.** Checked for syntax only (`docker compose config`); I did not start it, because MySQL and

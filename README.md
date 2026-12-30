@@ -83,6 +83,10 @@ php artisan workload:run --handler=fixed              # the fixed one
 php artisan refresh:report --since="10 minutes ago"   # the numbers
 ```
 
+The Horizon dashboard is at `http://127.0.0.1:8000/horizon` while the app is served and Horizon is running:
+the workers, the jobs as they complete, and the wait times. (It's open without a login only because
+`APP_ENV=local`; Horizon's gate in `HorizonServiceProvider` decides who may see it anywhere else.)
+
 To look at what's stored, open `http://127.0.0.1:8000/profiles` (the same `php artisan serve` as the
 fake upstream): a basic read-only page with every profile's likes, revision, last success, last error
 and next refresh. One profile as JSON: `/profiles/madison420ivy`. There's no login, because there's
@@ -452,7 +456,6 @@ retention; then partition the queues by account group so one group can't starve 
   no model is searchable, since search wasn't required.
 - **A rule for who may add a profile.** Two accounts that track the same username share
   one row; nothing yet decides who is allowed to add one.
-- **A look at the Horizon dashboard.** I worked from the CLI, Redis keys and the report.
 - **Auth, and anything beyond a basic read-only page.** The brief says the UI can be very
   basic and a dashboard isn't required, so `/profiles` is a plain table and a JSON view.
   There's no login because there's nothing to change through it.
@@ -472,8 +475,7 @@ retention; then partition the queues by account group so one group can't starve 
 5. Write the attempt row once, at the end, and sample the successful ones, so the database
    isn't the first thing to give.
 6. Add a rule for who may add a profile, and for two accounts claiming the same one.
-7. Look at the Horizon dashboard and set alerts on wait time and on the number of profiles
-   whose last attempt failed.
+7. Set alerts on Horizon's wait time and on the number of profiles whose last attempt failed.
 
 ## Time spent
 
