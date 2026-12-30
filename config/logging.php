@@ -1,5 +1,6 @@
 <?php
 
+use Monolog\Formatter\JsonFormatter;
 use Monolog\Handler\NullHandler;
 use Monolog\Handler\StreamHandler;
 use Monolog\Handler\SyslogUdpHandler;
@@ -71,6 +72,17 @@ return [
             'level' => env('LOG_LEVEL', 'debug'),
             'max_files' => env('LOG_DAILY_DAYS', 14),
             'replace_placeholders' => true,
+        ],
+
+        // One JSON object per line, one file per day, so a line can be filtered by profile_id or job_uuid
+        // (for example: jq 'select(.context.profile_id == 7)' storage/logs/refresh-*.log).
+        // Never log tokens, cookies, request headers or upstream bodies on this channel.
+        'refresh' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/refresh.log'),
+            'level' => 'debug',
+            'days' => 14,
+            'formatter' => JsonFormatter::class,
         ],
 
         'monthly' => [

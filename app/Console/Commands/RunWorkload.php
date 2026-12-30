@@ -7,12 +7,12 @@ use App\Jobs\RefreshProfile;
 use App\Models\Account;
 use App\Models\Profile;
 use App\Models\RefreshAttempt;
+use App\Upstream\QueueStats;
 use App\Upstream\RateLimitState;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Redis;
 use Laravel\Horizon\Contracts\MasterSupervisorRepository;
 
 class RunWorkload extends Command
@@ -75,6 +75,7 @@ class RunWorkload extends Command
             }
         }
 
+        $queue = new QueueStats;
         $finished = ['a' => null, 'b' => null];
         $oldestReady = 0.0;
         $oldestAny = 0.0;
@@ -89,11 +90,11 @@ class RunWorkload extends Command
                 }
             }
 
-            [$ready, $any] = $this->oldestJobAges();
+            [$ready, $any] = $queue->oldestJobAges();
             $oldestReady = max($oldestReady, $ready);
             $oldestAny = max($oldestAny, $any);
 
-            if ($this->queueSize() === 0) {
+            if ($queue->size() === 0) {
                 break;
             }
         }
@@ -172,26 +173,6 @@ class RunWorkload extends Command
     {
         return $account->profiles()->where('username', 'like', 'wl-%')
             ->where('likes', self::GOOD_LIKES)->where('revision', self::GOOD_REVISION)->count();
-    }
-
-    // jobs waiting, delayed or being worked on
-    private function queueSize(): int
-    {
-        return (int) Redis::llen('queues:refresh') + (int) Redis::zcard('queues:refresh:delayed') + (int) Redis::zcard('queues:refresh:reserved');
-    }
-
-    // age in seconds of the oldest job that could run now, and of the oldest including delayed ones
-    private function oldestJobAges(): array
-    {
-        $now = microtime(true);
-        $age = fn (array $payloads) => collect($payloads)
-            ->map(fn ($raw) => $now - (float) (json_decode($raw, true)['pushedAt'] ?? $now))
-            ->max() ?? 0.0;
-
-        $ready = $age(Redis::lrange('queues:refresh', 0, -1));
-        $delayed = $age(Redis::zrange('queues:refresh:delayed', 0, -1));
-
-        return [$ready, max($ready, $delayed)];
     }
 
     private function report(string $handler, Account $a, Account $b, int $aJobs, int $bJobs, $runStarted, array $finished, float $oldestReady, float $oldestAny, float $total): void

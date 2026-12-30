@@ -19,6 +19,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 class RefreshProfile implements ShouldQueue, ShouldBeUnique
@@ -92,7 +93,13 @@ class RefreshProfile implements ShouldQueue, ShouldBeUnique
         if ($response->status() === 429) {
             $attempt->finish('rate_limited', 429);
             $writer->saveFailure($profile, 'rate limited');
-            RateLimitState::markLimited($this->accountId);   // pauses the whole account, not just this job
+            $pausedFor = RateLimitState::markLimited($this->accountId);   // pauses the whole account, not just this job
+            Log::channel('refresh')->warning('refresh.account_paused', [
+                'account_id' => $this->accountId,
+                'profile_id' => $this->profileId,
+                'job_uuid' => $this->jobUuid(),
+                'paused_for_s' => $pausedFor,
+            ]);
             $this->release($this->jitteredDelay());
             return;
         }

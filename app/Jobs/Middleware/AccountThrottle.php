@@ -4,6 +4,7 @@ namespace App\Jobs\Middleware;
 
 use App\Upstream\RateLimitState;
 use Closure;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Redis;
 
 // Keeps one account from using all the workers.
@@ -17,7 +18,15 @@ class AccountThrottle
         // 1. The account got a 429 recently: put the job back without calling upstream, so the worker
         //    is free for another account.
         if ($wait = RateLimitState::secondsLeft($this->accountId)) {
-            $job->release($wait + random_int(0, 5));
+            $delay = $wait + random_int(0, 5);
+            Log::channel('refresh')->info('refresh.stepped_aside', [
+                'account_id' => $this->accountId,
+                'profile_id' => $job->profileId ?? null,
+                'job_uuid' => $job->job?->uuid(),
+                'account_paused_for_s' => $wait,
+                'released_for_s' => $delay,
+            ]);
+            $job->release($delay);
             return;
         }
 
