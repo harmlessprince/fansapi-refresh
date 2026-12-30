@@ -381,9 +381,16 @@ peak load or the capacity needed, and a local run of 60 jobs is not proof this h
 oldest due profile; MySQL row-lock waits and slow queries on `refresh_attempts` and
 `profiles`; Horizon wait times per queue; Redis `INFO` for memory and operations.
 
-**The first changes:** let the scheduler fill the queue in chunks until the backlog is gone;
-write one attempt row at the end instead of an insert and an update, or sample the rows
-for successful refreshes, and move the hot counters to Redis; shorten Horizon's job
+**The first changes.** Let the scheduler claim due profiles in chunks until the backlog is
+gone, and let more than one scheduler run. The claim is a short transaction: select up to N
+due profiles with `FOR UPDATE SKIP LOCKED`, write the 20-minute lease on them, commit, then
+queue the jobs. MySQL 8 has `SKIP LOCKED` as well as Postgres, so the choice of database
+doesn't change. It doesn't replace the lease — a lock only lasts for the transaction, and the
+jobs wait in Redis, not in a locked row — but it lets several schedulers take different
+batches without waiting for each other. I haven't built or tested this.
+
+After that: write one attempt row at the end instead of an insert and an update, or sample
+the rows for successful refreshes, and move the hot counters to Redis; shorten Horizon's job
 retention; then partition the queues by account group so one group can't starve another.
 
 ---
@@ -409,8 +416,10 @@ retention; then partition the queues by account group so one group can't starve 
 
 ## What I Would Do With Two More Weeks
 
-1. Fix the scheduler's 500-a-minute ceiling first, then measure the database writes under
-   a real load test instead of reasoning about them.
+1. Fix the scheduler's 500-a-minute ceiling first: claim due profiles in chunks, in a short
+   transaction with `FOR UPDATE SKIP LOCKED` and the lease, so several schedulers can run
+   side by side. Then measure the database writes under a real load test instead of
+   reasoning about them.
 2. Run the replay against a real crash: kill a worker mid-query and kill Redis, and see
    what's left, instead of only re-running a finished job.
 3. Read the rate limit from the upstream's own answers, and share the pause across workers
