@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Jobs\RefreshProfile;
 use App\Models\Account;
 use App\Models\Profile;
+use App\Upstream\HeaderProvider;
 use Illuminate\Console\Command;
 
 class FetchProfile extends Command
@@ -43,21 +44,21 @@ class FetchProfile extends Command
             'next refresh' => $profile->next_refresh_at,
         ])->map(fn ($value, $field) => [$field, $value ?? '-'])->values()->all());
 
-        $this->explainLiveFailure($attempt?->http_status);
+        $this->explainLiveFailure($attempt?->http_status, app(HeaderProvider::class)->headers($profile));
 
         return $attempt?->outcome === 'saved' || $attempt?->outcome === 'stale_ignored' ? self::SUCCESS : self::FAILURE;
     }
 
     // The live call needs time-bound headers copied from a browser. When they are missing or too old the
     // site answers 400, 401 or 403, which looks like a bug in our code unless we say what it means.
-    private function explainLiveFailure(?int $status): void
+    private function explainLiveFailure(?int $status, array $headers): void
     {
         if (config('services.upstream.driver') !== 'live') {
             return;
         }
 
-        if (empty(config('services.upstream.live_headers'))) {
-            $this->warn('UPSTREAM_LIVE_HEADERS is empty. The live call needs request headers copied from your own browser (see .env.example).');
+        if (empty($headers)) {
+            $this->warn('UPSTREAM_LIVE_HEADERS is empty. Copy the request from your browser as cURL and run: pbpaste | php artisan live:headers (see .env.example).');
         } elseif (in_array($status, [400, 401, 403], true)) {
             $this->warn("onlyfans.com answered {$status}. The copied headers (sign, time, cookies) expire within minutes, so they have probably gone stale. Copy fresh ones from your browser and try again.");
         }
