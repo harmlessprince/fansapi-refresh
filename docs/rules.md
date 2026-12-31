@@ -23,7 +23,9 @@ An explicit `likes: 0` is valid, and a missing one is not. Likes is read from th
 disagree: a wrong number stored silently is the bug we're fixing.
 
 onlyfans.com's own format (`favoritedCount`, no revision) goes through the same checks,
-with the request's start time in milliseconds standing in for the revision. Tests:
+with the request's start time in milliseconds standing in for the revision. It also checks the
+answer is about the creator we asked for: `username` must be present and match (case aside), and
+once `onlyfans_id` is stored, `id` must match; otherwise `wrong profile`. Tests:
 `tests/Unit/ResponseParserTest.php`.
 
 ## When an answer is saved
@@ -36,6 +38,10 @@ SET likes = ?, revision = ?, last_success_at = ?, last_attempt_at = ?, last_erro
     next_refresh_at = ?   -- and the public profile fields, for the live format
 WHERE id = ? AND (revision IS NULL OR revision < ?)
 ```
+
+Only fields the answer contains are written: a missing field leaves the stored value alone.
+`profiles:repair {username}` is the one path that skips the revision check (same answer checks,
+then `ProfileWriter::repair`, outcome `repaired`).
 
 If it changes no row, the answer was late or a repeat: the attempt is `stale_ignored`, the
 stored data stays, and `next_refresh_at` still moves forward so the profile isn't picked up

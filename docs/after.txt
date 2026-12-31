@@ -3,7 +3,7 @@ php artisan test --testdox   (all tests, against MySQL 8 and Redis; this is the 
 PHPUnit 12.5.52 by Sebastian Bergmann and contributors.
 Runtime: PHP 8.3.32
 Configuration: phpunit.xml
-Time: 00:25.200, Memory: 67.00 MB
+Time: 00:26.697, Memory: 67.00 MB
 Account Fairness (Tests\Feature\AccountFairness)
  A 429 pauses the account for 20 to 40 seconds
  An account that was never limited has no wait
@@ -75,6 +75,10 @@ Refresh Profile (Tests\Feature\RefreshProfile)
  Creating the same profile twice gives one row
  Every attempt records the account the job and the status
  A live profile is saved with its public fields
+ A live answer for another creator is not saved
+ A live answer with another id than the stored one is not saved
+ The id is stored on the first live fetch and checked after
+ A live answer with missing fields keeps what is stored
  A live profile above 100000 likes is refreshed every 24 hours
  A second live fetch is newer than the first
  A live answer older than the stored one changes no field
@@ -103,6 +107,13 @@ Refresh Retries (Tests\Feature\RefreshRetries)
  A second worker cannot run the same profile at the same time
  The lock is free again once the first worker is done
  The timeouts fit together
+Repair Profile Command (Tests\Feature\RepairProfileCommand)
+ A normal refresh cannot fix a row with a higher revision
+ Repair overwrites a row even when its revision is higher
+ Repair still checks that the answer is valid
+ Repair still checks that the answer is the right creator
+ Repair after a live answer replaces the stored fields
+ Repair of an unknown profile says so
 Reproduction (Tests\Feature\Reproduction)
  Old format still works
  Reads likes from the new format
@@ -138,6 +149,13 @@ Response Parser (Tests\Unit\ResponseParser)
  The onlyfans format reads likes from favorited count
  The onlyfans format carries the public profile fields
  Hidden fields that come back null are not a problem
+ An answer for another creator is refused
+ An answer without a username is refused when one is expected
+ The username match ignores case
+ An answer with a different id than the stored one is refused
+ A matching id is accepted
+ Fields missing from the answer are not in the details
+ A join date that cannot be read is left out
  The onlyfans format without a clock revision is refused
  The onlyfans format refuses bad likes
  The fixture formats carry no profile details
@@ -173,4 +191,4 @@ Upstream Client (Tests\Feature\UpstreamClient)
  Fake upstream can be switched to another fixture
  Fake upstream returns 429 only for the limited account
  The live driver calls onlyfans with the configured headers only
-OK (154 tests, 452 assertions)
+OK (171 tests, 504 assertions)

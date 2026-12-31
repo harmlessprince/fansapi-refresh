@@ -9,9 +9,9 @@ use Tests\TestCase;
 
 class ResponseParserTest extends TestCase
 {
-    private function parse(mixed $body, ?int $clockRevision = null)
+    private function parse(mixed $body, ?int $clockRevision = null, ?string $username = null, ?int $onlyfansId = null)
     {
-        return (new ResponseParser)->parse($body, $clockRevision);
+        return (new ResponseParser)->parse($body, $clockRevision, $username, $onlyfansId);
     }
 
     public function test_likes_at_the_top_level_is_valid(): void
@@ -130,6 +130,72 @@ class ResponseParserTest extends TestCase
 
         $this->assertNull($details['website']);
         $this->assertNull($details['location']);
+    }
+
+    // the answer must be about the creator we asked for
+
+    public function test_an_answer_for_another_creator_is_refused(): void
+    {
+        $this->expectException(InvalidResponse::class);
+        $this->expectExceptionMessage('wrong profile');
+
+        $this->parse($this->fixture('onlyfans_profile'), 1, 'someone_else');
+    }
+
+    public function test_an_answer_without_a_username_is_refused_when_one_is_expected(): void
+    {
+        $body = $this->fixture('onlyfans_profile');
+        unset($body['username']);
+
+        $this->expectException(InvalidResponse::class);
+        $this->expectExceptionMessage('wrong profile');
+
+        $this->parse($body, 1, 'madison420ivy');
+    }
+
+    public function test_the_username_match_ignores_case(): void
+    {
+        $result = $this->parse($this->fixture('onlyfans_profile'), 1, 'Madison420IVY');
+
+        $this->assertSame(618926, $result->likes);
+    }
+
+    public function test_an_answer_with_a_different_id_than_the_stored_one_is_refused(): void
+    {
+        $this->expectException(InvalidResponse::class);
+        $this->expectExceptionMessage('wrong profile');
+
+        $this->parse($this->fixture('onlyfans_profile'), 1, 'madison420ivy', 999);   // same name, but the stored id is another
+    }
+
+    public function test_a_matching_id_is_accepted(): void
+    {
+        $result = $this->parse($this->fixture('onlyfans_profile'), 1, 'madison420ivy', 5140520);
+
+        $this->assertSame(618926, $result->likes);
+    }
+
+    // a field the answer does not have is left out of the details, so it can't overwrite a stored value
+
+    public function test_fields_missing_from_the_answer_are_not_in_the_details(): void
+    {
+        $body = $this->fixture('onlyfans_profile');
+        unset($body['name'], $body['location'], $body['postsCount'], $body['joinDate'], $body['isVerified']);
+
+        $details = $this->parse($body, 1)->details;
+
+        foreach (['display_name', 'location', 'posts_count', 'joined_at', 'is_verified'] as $column) {
+            $this->assertArrayNotHasKey($column, $details);
+        }
+        $this->assertSame(5140520, $details['onlyfans_id']);   // what it did send is still there
+    }
+
+    public function test_a_join_date_that_cannot_be_read_is_left_out(): void
+    {
+        $body = $this->fixture('onlyfans_profile');
+        $body['joinDate'] = 'not a date';
+
+        $this->assertArrayNotHasKey('joined_at', $this->parse($body, 1)->details);
     }
 
     public function test_the_onlyfans_format_without_a_clock_revision_is_refused(): void

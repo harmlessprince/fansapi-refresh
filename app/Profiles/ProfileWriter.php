@@ -41,6 +41,25 @@ final class ProfileWriter
         return $updated === 1;
     }
 
+    // For a row that holds wrong data. saveValid ignores an answer whose revision is not higher than the stored
+    // one, so a damaged row with a high revision would never be fixed. This writes the answer whatever the
+    // stored revision is, and the revision goes with it, so later answers are compared with the repaired row.
+    // Only the repair command calls it, after the answer passed the same checks as any other.
+    public function repair(Profile $profile, ProfileResponse $response): void
+    {
+        $now = now();
+
+        Profile::query()->whereKey($profile->id)->update([
+            'likes' => $response->likes,
+            'revision' => $response->revision,
+            'last_success_at' => $now,
+            'last_attempt_at' => $now,
+            'last_error' => null,
+            'next_refresh_at' => $this->nextRefreshAt($response->likes),
+            ...$response->details,
+        ]);
+    }
+
     // never touches likes, revision or last_success_at
     public function saveFailure(Profile $profile, string $error, ?int $coolDownMinutes = null): void
     {

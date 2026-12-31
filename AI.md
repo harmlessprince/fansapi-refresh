@@ -42,7 +42,7 @@ Where I called something out or changed direction:
 
 ## What I checked by running it
 
-- `php artisan test`: 154 tests, 452 assertions, against a real MySQL 8 and Redis (not mocks), including two runs
+- `php artisan test`: 171 tests, 504 assertions, against a real MySQL 8 and Redis (not mocks), including two runs
   back to back. Output in `docs/after.txt`.
 - **Tests that must be able to fail.** I broke the code on purpose and watched the right test fail: removing the
   overlap lock, allowing a 4th server error, removing the scheduler lease, removing `ShouldBeUnique`.

@@ -7,6 +7,7 @@ use App\Models\Account;
 use App\Models\Profile;
 use App\Models\RefreshAttempt;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -141,10 +142,13 @@ class RefreshProfileTest extends TestCase
 
     // the live source: onlyfans.com's own format, revision taken from the clock
 
-    private function refreshLive(): void
+    private function refreshLive(?array $body = null): void
     {
         config(['services.upstream.driver' => 'live']);
-        Http::fake(['onlyfans.com/*' => Http::response($this->fixture('onlyfans_profile'), 200)]);
+        $this->profile->update(['username' => 'madison420ivy']);   // the name in the fixture
+        app()->forgetInstance(Factory::class);                      // a second fake() would not replace the first
+        Http::clearResolvedInstances();
+        Http::fake(['onlyfans.com/*' => Http::response($body ?? $this->fixture('onlyfans_profile'), 200)]);
 
         RefreshProfile::dispatchSync($this->profile->id, $this->account->id);
     }
@@ -165,6 +169,69 @@ class RefreshProfileTest extends TestCase
         $this->assertSame(186, $profile->posts_count);
         $this->assertSame(933, $profile->media_count);
         $this->assertSame('saved', $this->lastOutcome());
+    }
+
+    public function test_a_live_answer_for_another_creator_is_not_saved(): void
+    {
+        $body = $this->fixture('onlyfans_profile');
+        $body['username'] = 'someone_else';
+
+        $this->refreshLive($body);
+
+        $profile = $this->profile->fresh();
+        $this->assertSame(120000, $profile->likes);
+        $this->assertSame(10, $profile->revision);
+        $this->assertNull($profile->display_name);
+        $this->assertNull($profile->onlyfans_id);
+        $this->assertSame('invalid', $this->lastOutcome());
+        $this->assertSame('wrong profile', $profile->last_error);
+    }
+
+    public function test_a_live_answer_with_another_id_than_the_stored_one_is_not_saved(): void
+    {
+        $this->profile->update(['onlyfans_id' => 111]);
+
+        $this->refreshLive();   // the fixture's id is 5140520
+
+        $profile = $this->profile->fresh();
+        $this->assertSame(120000, $profile->likes);
+        $this->assertSame(111, $profile->onlyfans_id);
+        $this->assertSame('invalid', $this->lastOutcome());
+    }
+
+    public function test_the_id_is_stored_on_the_first_live_fetch_and_checked_after(): void
+    {
+        $this->refreshLive();
+        $this->assertSame(5140520, $this->profile->fresh()->onlyfans_id);
+
+        $other = $this->fixture('onlyfans_profile');
+        $other['id'] = 42;                              // same username, another account behind it
+        $this->refreshLive($other);
+
+        $this->assertSame(5140520, $this->profile->fresh()->onlyfans_id);
+        $this->assertSame('invalid', $this->lastOutcome());
+    }
+
+    public function test_a_live_answer_with_missing_fields_keeps_what_is_stored(): void
+    {
+        $this->refreshLive();   // a full answer first
+        $full = $this->profile->fresh();
+
+        $partial = $this->fixture('onlyfans_profile');
+        unset($partial['name'], $partial['location'], $partial['website'], $partial['avatar'], $partial['postsCount'], $partial['joinDate'], $partial['isVerified']);
+        $partial['favoritedCount'] = 700000;
+        usleep(5_000);
+        $this->refreshLive($partial);
+
+        $profile = $this->profile->fresh();
+        $this->assertSame(700000, $profile->likes);                       // what it did send is saved
+        $this->assertSame('Madison Ivy', $profile->display_name);          // what it left out is kept
+        $this->assertSame($full->location, $profile->location);
+        $this->assertSame($full->website, $profile->website);
+        $this->assertSame($full->avatar_url, $profile->avatar_url);
+        $this->assertSame(186, $profile->posts_count);
+        $this->assertTrue($profile->is_verified);
+        $this->assertSame('2018-11-11', $profile->joined_at->toDateString());
     }
 
     public function test_a_live_profile_above_100000_likes_is_refreshed_every_24_hours(): void

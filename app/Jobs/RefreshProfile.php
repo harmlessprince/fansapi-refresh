@@ -124,7 +124,7 @@ class RefreshProfile implements ShouldQueue, ShouldBeUnique
         }
 
         try {
-            $parsed = $parser->parse($response->json(), $clockRevision);
+            $parsed = $parser->parse($response->json(), $clockRevision, $profile->username, $profile->onlyfans_id);
         } catch (InvalidResponse $e) {
             // it will not fix itself, so no retry; the reason is kept for investigation
             $attempt->finish('invalid', $response->status(), $e->getMessage());

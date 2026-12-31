@@ -28,6 +28,7 @@ is in [`docs/design.md`](docs/design.md) and the exact rules are in [`docs/rules
 - [Production plan](#production-plan)
 - [Scaling to 50 million jobs a day](#scaling-to-50-million-jobs-a-day)
 - [Remaining limits, and what I deliberately did not build](#remaining-limits-and-what-i-deliberately-did-not-build)
+- [After the review](#after-the-review)
 - [What I Would Do With Two More Weeks](#what-i-would-do-with-two-more-weeks)
 - [Time spent](#time-spent)
 
@@ -76,7 +77,7 @@ php artisan refresh:report --since="10 minutes ago"   # the numbers; add --profi
 php artisan test
 ```
 
-154 tests, 452 assertions, all passing (output in [`docs/after.txt`](docs/after.txt)). They use real MySQL
+171 tests, 504 assertions, all passing (output in [`docs/after.txt`](docs/after.txt)). They use real MySQL
 and Redis, not mocks: the `fansapi_refresh_testing` database and Redis database 7, with a Redis key prefix
 per test so the suite can run twice in a row. With your own MySQL, the user in `.env` must be allowed on
 that database, or put your settings in `.env.testing`.
@@ -269,7 +270,7 @@ the first changes) is in [`docs/scaling.md`](docs/scaling.md). In short:
 
 ## Remaining limits, and what I deliberately did not build
 
-**What remains broken:** nothing I know of in the code. What's limited:
+**What remains broken:** nothing I know of in the code, apart from the first point below. What's limited:
 
 - **The live call isn't unattended.** It needs fresh headers copied from a browser, and I don't know how
   long they stay valid. I did not build code that generates the site's signed headers: the signing values
@@ -287,6 +288,30 @@ the first changes) is in [`docs/scaling.md`](docs/scaling.md). In short:
 - **The compose file is checked for syntax only,** not started.
 - **No auth, and nothing beyond a basic read-only page:** the brief says the UI can be very basic and a
   dashboard isn't required, and there's nothing to change through it.
+
+## After the review
+
+The version I submitted was reviewed and not taken further. The reviewer gave me specific feedback, and I agreed
+with all four points. Three are fixed in this version (tests included); the fourth is still open.
+
+- **Live requests depend on copied browser headers, which expire.** Still true, and still the biggest limit
+  (see above). Nothing here signs requests or renews headers on its own.
+- **No check that the profile belonged to the creator.** The parser used to read likes and nothing else, so a
+  redirect or a mixed-up response would have been saved onto the wrong row. Now the live answer's `username`
+  must be there and match (case aside), and once the `id` is stored the `id` must match too. Otherwise the
+  answer is refused as `wrong profile` and nothing is saved.
+- **Missing fields could erase existing data.** The save wrote every profile field, and a field the answer
+  left out went in as `NULL`. Now only the fields the answer has are written. A field sent as `null` is still
+  stored, because that is a real answer (an empty website).
+- **Corrupted records couldn't be repaired.** A row with a higher revision than the upstream's answer ignored
+  every correct answer as stale. `php artisan profiles:repair {username}` fetches the profile, runs the same
+  checks as a normal refresh (valid answer, right creator), and then overwrites the row, revision included.
+  It writes an attempt with the outcome `repaired`.
+
+What the repair command doesn't do: it doesn't find damaged rows for you, and it doesn't lock against a refresh
+running at the same moment.
+
+---
 
 ## What I Would Do With Two More Weeks
 
